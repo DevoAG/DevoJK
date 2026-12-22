@@ -1132,6 +1132,13 @@ void main() {
 				#endif
 			}
 			#endif
+			// Ghoul2 models (players, NPCs) keep their cubemap reflection as it is: the cubemap
+			// nearest to them already holds the light of where they stand, and dimming it again
+			// made them dull in dim rooms. MD3 models keep the dimming above.
+			#if defined(USE_LIGHT_VECTOR)
+			if ( u_global.devoRTRefl.z > 0.5 )
+				devoShade = 1.0;
+			#endif
 			// DevoJK: where the screen showed what the reflected ray meets, its colour stands
 			// in for the cubemap's (see DevoRTRefl above)
 			ibl = mix( ibl, devoRtReflIbl, min( devoRtRefl.a * 1.35, 1.0 ) );

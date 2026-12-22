@@ -3189,6 +3189,9 @@ void RB_StageIteratorGeneric( void )
 			// walls had hard-edged patches of glaring reflection)
 			uniform_global.devoRTRefl[0] = 0.0f;
 			uniform_global.devoRTRefl[1] = ( def.state_bits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_SRC_ALPHA ? 1.0f : 0.0f;
+			// (z: a Ghoul2 model - players, NPCs. Their cubemap reflection is not dimmed by the
+			// light at their spot, see gen_frag; MD3 models are)
+			uniform_global.devoRTRefl[2] = tess.surfType == SF_MDX ? 1.0f : 0.0f;
 			if ( backEnd.currentEntity == &tr.worldEntity && pStage->devoGloss < 2 )
 				uniform_global.devoRTRefl[0] = 1.0f;
 			// DevoJK: weapons and items lying around too (not the players and other animated
