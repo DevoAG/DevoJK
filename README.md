@@ -5,9 +5,36 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 
 > **Which bake?** If your disk space and time allow it, **EQ bake** your maps with the **Precompile Shaders** tool in the game folder (hours per map, 0.5 to 2 GB per file). If not, just play: the game bakes each map at **normal quality** on its first load. **Never play on a Fast bake:** it is for testing only and looks very bad. See [Which bake should I use?](MANUAL.md#which-bake-should-i-use)
 
-> **Status:** 0.1.57. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 0.1.58. Things may still change; feedback is very welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
 
-## What's new in 0.1.57
+## What's new in 0.1.58
+* **Sharper baked light:**
+  * In high spec the baked layer (bounce light, baked light sources, corner and contact shadows) is now kept at the full lightmap size instead of half, and corner darkening is worked out for every light pixel instead of a coarse grid, so corners and the feet of walls are crisp.
+  * **Lightmap detail goes up to 24** (was 16). Maps with few, coarse lightmaps (duel4) can now be baked as sharp as the others.
+  * The bake keeps the detail you chose and no longer lowers it to fit the PC's memory; it warns in the log when a map will need more than 80% of it.
+* **Fixed in the bake:**
+  * Black dashes and patches along the feet of crates, pillars and slanted walls: light pixels hidden under floors, in narrow gaps between brushes, outside the map or in sealed hollows now take their light from the nearest visible spot.
+  * Smears and speckles along narrow ledges and wall feet: every strip of a surface now gets its own bounce light samples.
+  * Thin black lines along walls, where light pixels sat closer to a wall than the rays look.
+  * Grainy, cloudy lamp light and ragged light edges: steadier sampling near light sources, strips of light judged as a whole, and the faintest slivers of light worked out twice as carefully.
+  * Window glass that counted as a solid wall (no light behind duel4's windows): glass and force fields let light through.
+  * **Leaves, torn cloth and grates** throw baked shadows with their holes in them, like the live sun shows them. The bake reads their texture; before, cloth let all light through and grates shadowed like a wall.
+  * No more endless bakes on maps with very fine lightmaps: the bounce light samples stay at least 8 units apart (duel_bonus1 needed 30 GB; now a tenth of that).
+  * No light line where a wall runs on down through a floor.
+* **Map models** (pillars, crates, doors placed as models) keep their corner light, but with the same tone, sky light and light floor as the walls: no more black doors and rocks. In high spec the light sources and the sun light them live, and nearby light sources give them crisp shadows.
+* **Blinking lights light the room:** consoles and signs whose glow pulses, flickers or is animated light what is around them, and that light blinks with them. Lamp models (ceiling lights placed as models) give light again.
+* **Light entities lit as in the original compiler:** spotlights only light their cone, linear lights fade in a straight line, and their scale and flags count, in the bake and live.
+* **Far away, high spec gets cheaper:** live detail (shadows of what moves, relief, normal maps, highlights) fades out towards the edge of the sharp sun shadows; what's left there is the bake plus soft live light (`r_devoGI_liveFade`, `r_devoGI_liveRange`).
+* **Smoke and fire:** soft sprites fade out where they meet floors and walls instead of cutting into them (`r_devoSoftSprites`), and smoke and dust are lit as round puffs by the map's light, the sun and nearby lights (`r_devoSmokeLight`).
+* **Motion blur for effects and flowing water:** fast particles (sparks, debris, dust) blur along their way, and scrolling water blurs along its flow.
+* **Reflections:** only surfaces that really are see-through count as glass; the hard, glaring reflections on some alpha textures are gone. Players and NPCs reflect the cubemap, dimmed by the light they stand in, so a helmet no longer shines in a dark room.
+* **Fixed:** a crash that could happen while loading a second map in one session.
+* **Precompile Shaders:** every map has its own **Quality** (EQ, Normal or Fast), and one **Bake** button bakes each at its own.
+* **Rebake needed:** bake version 57. Bakes from 0.1.57 and older (v56) are rebuilt on first load, or prebake them with Precompile Shaders.
+
+![](docs/gallery/v0158_01.jpg)
+
+## 0.1.57
 * **Renders** (`fullrender`): a console command that saves one picture at the highest quality the renderer can make, whatever your settings say, and puts everything back afterwards. Your config is never changed.
   * `fullrender image` saves the current view as `screenshots/render_<date>.jpg`.
   * `fullrender spots x y z yaw [x y z yaw ...]` does the same at up to 32 places in one go (as `setviewpos` takes them; needs `devmap`), as `render_<date>_spot1.jpg`, `_spot2` and so on.
@@ -178,7 +205,7 @@ Ffa3, both performance modes in a visual comparison. **Low spec** GI is fully ba
 * **Rend2 maps keep their own lighting.** Maps made for rend2 bring HDR lightmaps and light grids (`*.hdr`, `*.raw`). DevoGI recognises them and switches itself off, and the Precompile tool marks them as not recommended to bake.
 * **Drag-and-drop realism.** The ray tracer reads a map's lights however the mapper made them: light entities, shaders with surface lights, glowing textures, the sun and the sky. Nobody has to change their workflow, so every standard map is relit automatically, and that is the part we're proudest of.
 * **Precompile Shaders.** A little tool in the game folder that bakes the lighting for as many maps as you like, outside the game. Let it run while you use your PC for something else, or while you build your own maps.
-* **Full integration into Q3Map2.** [DevoQ3Map2](https://github.com/Dadunito/DevoQ3Map2) has the same baker built in: `mapcompiler -devogi`. Mappers can ship the baked lighting inside their pk3, and players get it with no wait. Mappers are very welcome!
+* **Full integration into Q3Map2.** [DevoQ3Map2](https://github.com/DevoAG/DevoQ3Map2) has the same baker built in: `mapcompiler -devogi`. Mappers can ship the baked lighting inside their pk3, and players get it with no wait. Mappers are very welcome!
 * **SFX sabers, fixed and back.** The SFX saber system is reintegrated and fixed: the trail only shows while swinging, it has a length setting, black blades keep their colour, and the menus preview the SFX blade too.
 * **DevoJK settings menu.** Setup → DevoJK, with a Vulkan page and a DevoGI page. The main switch is **Performance mode**: Low spec or High spec.
 
@@ -201,11 +228,11 @@ DevoJK only exists thanks to the people who brought Vulkan and incredible graphi
 2. Copy the files into your Jedi Academy `GameData` folder. For Steam, that's `<Steam Folder>/steamapps/common/Jedi Academy/GameData/`.
 3. Run `eternaljk.x86_64.exe`. The Vulkan renderer is selected with `cl_renderer rd-vulkan`.
 4. Go to Setup → DevoJK and pick your **Performance mode**. The [manual](MANUAL.md) explains the rest.
-5. **Bake your maps.** Best: run **Precompile Shaders** in the game folder, tick your maps and press **EQ bake**, if you have the disk space and time (hours per map, leave it overnight). Otherwise just play: the game bakes each map at normal quality the first time it loads. **Don't use Fast bake** to play: it is for testing only and looks very bad.
+5. **Bake your maps.** Best: run **Precompile Shaders** in the game folder, tick your maps, set their **Quality** to **EQ** and press **Bake**, if you have the disk space and time (hours per map, leave it overnight). Otherwise just play: the game bakes each map at normal quality the first time it loads. **Don't use Fast bake** to play: it is for testing only and looks very bad.
 
 ### Recommended: Jedi Academy PBR Retexture by anti2
 [Jedi Academy PBR Retexture](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/) by **anti2** is the recommended texture pack for DevoJK. It gives most single-player and many multiplayer textures and models PBR materials (`.mtr`: base colour, roughness/metalness, normal and height maps), which DevoJK's live shading and the DevoGI bake both use. They are drawn by DevoJK's renderer, which improves on the Vulkan renderer [JKSunny](https://github.com/JKSunny/EternalJK) created.
-* **Download:** from [its JKHub page](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/), or the `assets8_pbr*.pk3` files of the separate **PBR Retexture add-on** on the [releases page](https://github.com/Dadunito/DevoJK/releases). The add-on is version 0.8 of the pack, unchanged, only split into files under 2 GB for GitHub.
+* **Download:** from [its JKHub page](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/), or the `assets8_pbr*.pk3` files of the separate **PBR Retexture add-on** on the [releases page](https://github.com/DevoAG/DevoJK/releases). The add-on is version 0.8 of the pack, unchanged, only split into files under 2 GB for GitHub.
 * **Install:** put all `assets8_pbr*.pk3` files in `GameData/base`.
 * Its base colour textures replace the default ones and are made for PBR renderers: with the old renderer (`rd-eternaljk`) the game looks flat.
 * Used under its author's terms: free to use as is in non-commercial projects. Fixes to its shaders or textures go back to anti2, to keep the pack up to date. Please rate and comment on the JKHub page.
@@ -218,7 +245,7 @@ cmake -S . -B build -A x64
 cmake --build build --config Release
 cmake --install build --config Release --prefix <install folder>
 ```
-The install folder gets the client, both renderers (`rd-vulkan` and `rd-eternaljk`) and the `EternalJK` folder with the game modules and assets. The Precompile tool and `mapcompiler.exe` come from [DevoQ3Map2](https://github.com/Dadunito/DevoQ3Map2).
+The install folder gets the client, both renderers (`rd-vulkan` and `rd-eternaljk`) and the `EternalJK` folder with the game modules and assets. The Precompile tool and `mapcompiler.exe` come from [DevoQ3Map2](https://github.com/DevoAG/DevoQ3Map2).
 
 ### Where things are
 * `codemp/rd-vulkan/devogi_core.cpp`: the baker. It's shared word for word with DevoQ3Map2, so the game and the compiler always bake the same lighting.
@@ -227,7 +254,7 @@ The install folder gets the client, both renderers (`rd-vulkan` and `rd-eternalj
 * `tools/devojk_menu.py`: generates the DevoJK menu from two simple tables.
 
 ### Contributing
-Bug reports, suggestions and pull requests are welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+Bug reports, suggestions and pull requests are welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
 
 Fixes that also apply upstream are worth sending to [JKSunny/EternalJK](https://github.com/JKSunny/EternalJK) as well.
 
@@ -235,7 +262,7 @@ Fixes that also apply upstream are worth sending to [JKSunny/EternalJK](https://
 From the EternalJK README by JKSunny: Vulkan support was first started by porting [Quake-III-Arena-Kenny-Edition](https://github.com/kennyalive/Quake-III-Arena-Kenny-Edition), then took its file structure from [vkQuake3](https://github.com/suijingfeng/vkQuake3/tree/master/code), and is now based on [Quake3e](https://github.com/ec-/Quake3e), which is actively maintained and has many additions. A list of those additions is [here](https://github.com/ec-/Quake3e#user-content-vulkan-renderer).
 
 ## License
-[![License](https://img.shields.io/github/license/Dadunito/DevoJK.svg)](LICENSE.txt)
+[![License](https://img.shields.io/github/license/DevoAG/DevoJK.svg)](LICENSE.txt)
 
 DevoJK, like OpenJK, is licensed under GPLv2 as free software. You are free to use, modify and redistribute it following the terms in [LICENSE.txt](LICENSE.txt). See [rv-readme.txt](rv-readme.txt) for Raven's original source release notes.
 

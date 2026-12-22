@@ -31,7 +31,9 @@ The work is split by distance, so far-away light sources cost nothing:
 
 * **Far away:** the light source's light and its soft shadows are baked.
 * **In view:** the light source is also drawn live for its shine, but it keeps its baked shadows. Every light source gets a baked mask of where its light really reaches, so its live light never shows through walls. Each spot shows the highlights of its 8 strongest light sources.
-* **Right by you:** up to 4 nearby light sources (the map's lights, sabers, blaster bolts) also throw the shadows of anything that moves: players including yourself, weapons and doors. The level itself never has to be drawn for these shadows, since its own are baked. That keeps them cheap.
+* **Right by you:** up to 4 nearby light sources (the map's lights, sabers, blaster bolts) also throw the shadows of anything that moves: players including yourself, weapons and doors. The map's models nearby throw them too. The level itself never has to be drawn for these shadows, since its own are baked. That keeps them cheap.
+* **Further away from you** the live light gets simpler step by step: shadows of what moves, relief, normal maps and highlights fade out towards the edge of the sharp sun shadows, and what is left is the bake plus soft live light. `r_devoGI_liveRange` sets the distance, `r_devoGI_liveFade 0` keeps full detail everywhere.
+* **Blinking and changing glows** (consoles, signs, panels whose glow pulses or flickers) light the room around them and blink with it. In low spec their light stays steady at its average.
 
 ## Baking
 
@@ -39,13 +41,19 @@ The first time a map loads with a performance mode it hasn't been baked for, the
 
 Settings marked **(rebake)** in the menu change the baked file. A map bakes again the next time it loads after you change one.
 
+**Maps with very fine lightmaps:** the lightmap detail multiplies a map's own lightmaps, and some maps already come with very fine ones (duel_sundari_day has 147 pages where most duel maps have under 10). At 12x such a map needs tens of GB. The bake keeps the detail you chose and warns in its log when it will need more than 80% of the PC's memory; Windows then pages memory out and the bake gets very slow. For such maps lower **Lightmap detail** before loading them.
+
+**Map models** (pillars, crates, machines and statues the mapper placed as models) keep their light at their corners, as the original compiler made it, but now with the same tone, sky light and light floor as the walls around them, so they no longer stand out dark. In high spec the map's light sources and the sun also light them live, and nearby light sources give them crisp shadows.
+
+**Leaves, torn cloth and grates** throw baked shadows with their holes in them, just like the live sun shows them: the bake reads their texture and lets the light through where it is see-through. Rebake a map to get it.
+
 ### Which bake should I use?
 
 There are three bake qualities. Pick by this list, top to bottom:
 
-1. **EQ bake** (extreme quality), in the **Precompile tool**: **the best, use it if you can.** Choose it whenever your disk space and time allow it. It takes hours per map (leave it running overnight), and each file is large: about 0.5 GB for a duel map, 1.5 to 2 GB for a big one, per performance mode. Its light is the smoothest and most exact.
-2. **Normal bake**, by the game itself: **if you can't do EQ**, just load the map and let the game bake it (a few minutes). Precompile's plain **Bake** button makes the same thing. It looks good, with a little more grain in corners and coloured light.
-3. **Fast bake**: **don't use it to play.** It is only for testing, and it looks very bad: blotchy, noisy, blurry light at a low resolution. The game keeps using a fast bake until a Bake or EQ bake replaces it, so a map you fast baked stays ugly until you bake it again.
+1. **EQ bake** (extreme quality, Quality **EQ** in the **Precompile tool**): **the best, use it if you can.** Choose it whenever your disk space and time allow it. It takes hours per map (leave it running overnight), and each file is large: about 0.5 GB for a duel map, 1.5 to 2 GB for a big one, per performance mode. Its light is the smoothest and most exact.
+2. **Normal bake**, by the game itself: **if you can't do EQ**, just load the map and let the game bake it (a few minutes). Quality **Normal** in Precompile makes the same thing. It looks good, with a little more grain in corners and coloured light.
+3. **Fast bake** (Quality **Fast**): **don't use it to play.** It is only for testing, and it looks very bad: blotchy, noisy, blurry light at a low resolution. The game keeps using a fast bake until a Normal or EQ bake replaces it, so a map you fast baked stays ugly until you bake it again.
 
 The game always makes a normal bake on its own. It never makes a fast one.
 
@@ -63,11 +71,11 @@ The game always makes a normal bake on its own. It never makes a fast one.
 
 1. Start it. It lists every map it finds: the original game's, and those in any map packs (pk3 files) in `base` and `EternalJK`.
 2. Tick **High spec** and/or **Low spec** for the maps you want (a column's title ticks the whole column).
-3. Press one of the bake buttons. The maps bake one after another, and **Stop** ends the bake that's running.
-   * **EQ bake**: extreme quality, **the recommended bake** if you have the disk space and the time. It takes hours per map, so leave it running overnight.
-   * **Bake**: normal quality, the same as the game's own bake. Use it when EQ takes too long or the files would be too big.
-   * **Fast bake**: **for testing only, not for playing.** It looks very bad, and the game keeps using it until you bake the map again with Bake or EQ bake.
-   * **Delete**: moves the ticked bakes to the Recycle Bin.
+3. Pick each map's **Quality**: click it and choose. Click the **Quality** title to set every map at once.
+   * **EQ**: extreme quality, **the recommended bake** if you have the disk space and the time. It takes hours per map, so leave it running overnight.
+   * **Normal** (the default): the same as the game's own bake. Use it when EQ takes too long or the files would be too big.
+   * **Fast**: **for testing only, not for playing.** It looks very bad, and the game keeps using it until you bake the map again at Normal or EQ.
+4. Press **Bake**. The maps bake one after another, each at its own quality, and **Stop** ends the bake that's running. **Delete** moves the ticked bakes to the Recycle Bin.
 
 It reads your settings from `EternalJK/eternaljk.cfg`, so the files it makes are exactly what the game expects. Change bake settings in the game first, then prebake.
 
@@ -130,6 +138,13 @@ On the DevoGI page, below the reflection settings. On by default. It works with 
 
 The blur is as long as the motion during `r_motionBlurShutter` milliseconds (8), so it looks the same at any frame rate. `r_motionBlurSamples` (12) sets how smooth it is.
 
+Fast effects (sparks, debris, dust and other particles) and flowing water blur too, as strongly as other characters (`r_motionBlurCharacters`). Waves stay sharp, and so do tails, lines and electricity.
+
+## Smoke and fire
+
+* **Soft sprites** `r_devoSoftSprites` (1): smoke, fire and glows fade out where they meet a floor or a wall, instead of cutting into it with a hard line. Takes effect after a vid_restart.
+* **Lit smoke** `r_devoSmokeLight` (1): smoke and dust puffs are lit like round balls by the map's light, the sun and nearby lights, so they are darker on their shadowed side and dark in dark rooms. 0 draws them flat, as before.
+
 ## Reflections
 
 On the DevoGI page, above motion blur.
@@ -172,7 +187,7 @@ For the console or an autoexec.
 | `r_devoGI_live` | 1 | Performance mode: 0 low spec, 1 high spec |
 | `r_devoGI_prebake` | 1 | Bake missing maps in the game |
 | `r_devoGI_prebakeSet` | 0 | 0 current mode, 1 high spec too, 2 low spec too, 3 both |
-| `r_devoGI_scale` | 12 | Lightmap detail, 1 to 16 |
+| `r_devoGI_scale` | 12 | Lightmap detail, 1 to 24 |
 | `r_devoGI_rays` | 128 | Rays per bounce-light sample |
 | `r_devoGI_lampBoost` | 1.5 | Light sources this much brighter than the original map, reaching further too |
 | `r_devoGI_normalMaps` | 1 | How strongly normal maps (`.mtr` normalMap, or a texture's `_n` / `_nh` twin) shape the baked light, 0 = flat |
@@ -200,6 +215,10 @@ For the console or an autoexec.
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
 | `r_devoGI_lampShadowRange` | 4096 | How close a light must be |
 | `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
+| `r_devoGI_liveFade` | 1 | High spec: far from you the live light loses its expensive detail; 0 = full detail everywhere |
+| `r_devoGI_liveRange` | 0 | How far the live light keeps its detail, in game units; 0 = as far as the sharp sun shadows |
+| `r_devoSoftSprites` | 1 | Smoke, fire and glows fade where they meet floors and walls (vid_restart) |
+| `r_devoSmokeLight` | 1 | Smoke and dust lit as round balls; 0 = flat |
 | `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |
 | `r_devoDepthPrepass` | 1 | Draw the map's depth first, so each pixel is lit only once (same picture, faster) |
