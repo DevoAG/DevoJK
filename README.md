@@ -5,9 +5,13 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 
 > **Which bake?** If your disk space and time allow it, **EQ bake** your maps with the **Precompile Shaders** tool in the game folder (hours per map, 0.5 to 2 GB per file). If not, just play: the game bakes each map at **normal quality** on its first load. **Never play on a Fast bake:** it is for testing only and looks very bad. See [Which bake should I use?](MANUAL.md#which-bake-should-i-use)
 
-> **Status:** 0.1.58. Things may still change; feedback is very welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
+> **Status:** 0.1.59 (hotfix). Things may still change; feedback is very welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
 
-## What's new in 0.1.58
+## What's new in 0.1.59 (hotfix)
+* **Reflections on players and NPCs:** their cubemap reflection is no longer dimmed a second time by the light they stand in. The cubemap nearest to them already holds the light of their room, so in dim rooms they looked dull. Weapons, items and map models keep their reflections as they were.
+* **No rebake needed:** bake version 57, as in 0.1.58.
+
+## 0.1.58
 * **Sharper baked light:**
   * In high spec the baked layer (bounce light, baked light sources, corner and contact shadows) is now kept at the full lightmap size instead of half, and corner darkening is worked out for every light pixel instead of a coarse grid, so corners and the feet of walls are crisp.
   * **Lightmap detail goes up to 24** (was 16). Maps with few, coarse lightmaps (duel4) can now be baked as sharp as the others.
