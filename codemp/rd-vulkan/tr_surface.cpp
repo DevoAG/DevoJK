@@ -214,6 +214,182 @@ void RB_AddQuadStamp( vec3_t origin, vec3_t left, vec3_t up, color4ub_t color ) 
 }
 
 /*
+DevoJK round, lit smoke. Smoke and dust are flat cards with the same colour all over,
+drawn as bright in a dark corridor as in the sun, and where several overlap they read as
+stacked sheets. Here each puff is lit as a round ball: each corner of the card is given
+the direction from the puff's middle out through it (tipped towards the eye, as a ball's
+near side faces you), and the light arriving from that direction at the puff - the baked
+light from the light probes, the live sun, and the game's own lights nearby (blaster
+bolts, sabers, explosions). The card's colour runs from the lit side to the shaded one,
+and puffs in a dark room are dark.
+
+Only see-through smoke: a stage blended by its own transparency (src alpha, one minus src
+alpha) whose colour comes from the vertex colour. Fire, sparks and glows are added light
+and stay as they are. r_devoSmokeLight 0 turns it off.
+*/
+static void RB_DevoSmokeLight( int firstVert, const vec3_t left, const vec3_t up )
+{
+	static cvar_t *smokeLight = ri.Cvar_Get( "r_devoSmokeLight", "1", CVAR_ARCHIVE, "DevoJK: smoke and dust puffs lit as round balls by the map's light, the sun and nearby lights (0 = flat, as they were drawn before)" );
+	if ( !smokeLight->integer || backEnd.isGlowPass || !tess.shader || tess.shader->numUnfoggedPasses < 1 || !tess.shader->stages[0] )
+		return;
+	const shaderStage_t *st = tess.shader->stages[0];
+	if ( ( st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) != ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) )
+		return;
+	if ( st->bundle[0].rgbGen != CGEN_VERTEX && st->bundle[0].rgbGen != CGEN_EXACT_VERTEX )
+		return;
+	vec3_t origin;
+	VectorCopy( backEnd.currentEntity->e.origin, origin );
+
+	// the four corners' directions: out from the middle, tipped towards the eye
+	vec3_t toEye, dirs[4], light[4];
+	VectorScale( backEnd.viewParms.ori.axis[0], -1.0f, toEye );
+	const float sl[4] = { 1, -1, -1, 1 }, su[4] = { 1, 1, -1, -1 };	// (RB_AddQuadStampExt's corner order)
+	for ( int c = 0; c < 4; c++ ) {
+		vec3_t out;
+		VectorScale( left, sl[c], out );
+		VectorMA( out, su[c], up, out );
+		VectorNormalize( out );
+		VectorScale( out, 0.8f, dirs[c] );
+		VectorMA( dirs[c], 0.6f, toEye, dirs[c] );
+		VectorNormalize( dirs[c] );
+	}
+
+	if ( !R_DevoGI_LightFromDirs( origin, dirs, 4, light ) ) {
+		// (a map without DevoGI's probes: its old light grid, the main light from one side)
+		vec3_t ambient, directed, dir;
+		if ( !R_LightForPoint( origin, ambient, directed, dir ) )
+			return;
+		for ( int c = 0; c < 4; c++ ) {
+			const float wrap = Com_Clamp( 0.0f, 1.0f, DotProduct( dirs[c], dir ) * 0.6f + 0.4f );
+			for ( int k = 0; k < 3; k++ )
+				light[c][k] = ( ambient[k] + directed[k] * wrap ) / 255.0f;
+		}
+	}
+
+	// the game's own lights in reach (their colour is 0..1 at full strength)
+	for ( int i = 0; i < backEnd.refdef.num_dlights; i++ ) {
+		const dlight_t *dl = &backEnd.refdef.dlights[i];
+		vec3_t d;
+		VectorSubtract( dl->origin, origin, d );
+		const float dist = VectorNormalize( d );
+		if ( dl->radius <= 0.0f || dist >= dl->radius )
+			continue;
+		float att = 1.0f - dist / dl->radius;
+		att *= att;
+		for ( int c = 0; c < 4; c++ ) {
+			const float wrap = Com_Clamp( 0.0f, 1.0f, DotProduct( dirs[c], d ) * 0.6f + 0.4f );
+			VectorMA( light[c], att * wrap * 1.5f, dl->color, light[c] );
+		}
+	}
+
+	// Smoke was drawn as if fully lit: in a well lit room (light about 0.6) it keeps its
+	// colour, darker rooms darken it, bright sun lifts it a little. Never quite black: some
+	// light always scatters through a cloud.
+	for ( int c = 0; c < 4; c++ ) {
+		byte *col = tess.vertexColors[firstVert + c];
+		for ( int k = 0; k < 3; k++ ) {
+			const float f = Com_Clamp( 0.04f, 1.35f, light[c][k] * 1.65f );
+			col[k] = (byte)Com_Clampi( 0, 255, (int)( col[k] * f + 0.5f ) );
+		}
+	}
+}
+
+/*
+DevoJK: motion blur of effect sprites (sparks, spray, smoke, flying bits). The sprite is
+drawn several times along the way it goes while the shutter is open, each copy that much
+fainter, so together they are as bright as the one sharp sprite was. Added light is split
+evenly between the copies; smoke and other see-through stages get the transparency that
+makes the copies, where they lie over each other, as dense as before. Returns the number of
+copies (1 = sharp), the first one's offset and the step to the next.
+
+Only where the colour comes from the sprite itself: a stage with a colour of its own can't
+be made fainter.
+*/
+static int RB_DevoMotionCopies( vec3_t first, vec3_t step, qboolean *added )
+{
+	const refEntity_t *e = &backEnd.currentEntity->e;
+	VectorClear( first );
+	VectorClear( step );
+	*added = qfalse;
+	if ( e->frame != REF_FX_MOTION || ( e->renderfx & ( RF_DEPTHHACK | RF_FIRST_PERSON ) ) || e->radius <= 0.0f || !tess.shader )
+		return 1;
+	const float seconds = vk_devo_motion_time();
+	if ( seconds <= 0.0f )
+		return 1;
+
+	// its way, as seen on screen: straight towards the eye nothing smears
+	vec3_t way, toEye;
+	VectorScale( e->oldorigin, seconds, way );
+	VectorSubtract( backEnd.viewParms.ori.origin, e->origin, toEye );
+	const float dist = VectorNormalize( toEye );
+	if ( dist < 1.0f )
+		return 1;
+	VectorMA( way, -DotProduct( way, toEye ), toEye, way );
+	float len = VectorLength( way );
+	const float pixelsPerUnit = fabsf( backEnd.viewParms.projectionMatrix[0] ) * 0.5f * glConfig.vidWidth / dist;
+	if ( len * pixelsPerUnit < 2.0f )
+		return 1;
+
+	int kind = 0;	// 1 = added light, 2 = see-through
+	for ( int i = 0; i < tess.shader->numUnfoggedPasses; i++ ) {
+		const shaderStage_t *st = tess.shader->stages[i];
+		if ( !st || !st->active )
+			continue;
+		const uint32_t src = st->stateBits & GLS_SRCBLEND_BITS, dst = st->stateBits & GLS_DSTBLEND_BITS;
+		int k = 0;
+		if ( ( dst == GLS_DSTBLEND_ONE && ( src == GLS_SRCBLEND_ONE || src == GLS_SRCBLEND_SRC_ALPHA ) )
+			|| ( dst == GLS_DSTBLEND_ONE_MINUS_SRC_COLOR && src == GLS_SRCBLEND_ONE ) )
+			k = 1;
+		else if ( src == GLS_SRCBLEND_SRC_ALPHA && dst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA )
+			k = 2;
+		if ( !k || ( kind && kind != k ) )
+			return 1;
+		kind = k;
+		for ( int b = 0; b < st->numTexBundles; b++ ) {
+			const textureBundle_t *tb = &st->bundle[b];
+			const qboolean own = ( tb->rgbGen == CGEN_VERTEX || tb->rgbGen == CGEN_EXACT_VERTEX ) ? qtrue : qfalse;
+			if ( k == 1 && !own )
+				return 1;
+			if ( k == 2 && tb->alphaGen != AGEN_VERTEX && !( tb->alphaGen == AGEN_SKIP && own ) )
+				return 1;
+		}
+	}
+	if ( !kind )
+		return 1;
+
+	// close enough together to run into one another: half a radius apart, or 2 pixels
+	const int most = 12;
+	const float apart = Q_max( e->radius * 0.5f, 2.0f / pixelsPerUnit );
+	if ( len > apart * 2.0f * most ) {	// (a tiny fast one: rather a shorter smear than a row of dots)
+		VectorScale( way, apart * 2.0f * most / len, way );
+		len = apart * 2.0f * most;
+	}
+	const int copies = Com_Clampi( 2, most, (int)ceilf( len / apart ) + 1 );
+	VectorScale( way, 1.0f / copies, step );
+	VectorScale( step, -0.5f * ( copies - 1 ), first );
+	*added = kind == 1 ? qtrue : qfalse;
+	return copies;
+}
+
+// the colour of copy i of n (see above); all copies together add up to exactly 'in'
+static void RB_DevoMotionColor( const byte *in, int i, int n, qboolean added, color4ub_t out )
+{
+	for ( int k = 0; k < 4; k++ )
+		out[k] = in[k];
+	if ( n <= 1 )
+		return;
+	if ( added ) {
+		for ( int k = 0; k < 3; k++ )
+			out[k] = (byte)( in[k] * ( i + 1 ) / n - in[k] * i / n );
+		return;
+	}
+	// (right for a texture half see-through, the middle of what there is)
+	const float a = in[3] / 255.0f;
+	const float each = 2.0f * ( 1.0f - powf( 1.0f - a * 0.5f, 1.0f / n ) ) * 255.0f;
+	out[3] = (byte)Com_Clampi( 0, 255, (int)( each * ( i + 1 ) ) - (int)( each * i ) );
+}
+
+/*
 ==============
 RB_SurfaceSprite
 ==============
@@ -245,7 +421,17 @@ static void RB_SurfaceSprite( void ) {
 		VectorSubtract( vec3_origin, left, left );
 	}
 
-	RB_AddQuadStamp( backEnd.currentEntity->e.origin, left, up, backEnd.currentEntity->e.shaderRGBA );
+	vec3_t at, step;
+	qboolean added;
+	const int copies = RB_DevoMotionCopies( at, step, &added );
+	VectorAdd( at, backEnd.currentEntity->e.origin, at );
+	for ( int i = 0; i < copies; i++ ) {
+		color4ub_t color;
+		RB_DevoMotionColor( backEnd.currentEntity->e.shaderRGBA, i, copies, added, color );
+		RB_AddQuadStamp( at, left, up, color );
+		RB_DevoSmokeLight( tess.numVertexes - 4, left, up );
+		VectorAdd( at, step, at );
+	}
 }
 
 /*
@@ -295,7 +481,16 @@ static void RB_SurfaceOrientedQuad( void )
 		VectorSubtract( vec3_origin, left, left );
 	}
 
-	RB_AddQuadStamp( backEnd.currentEntity->e.origin, left, up, backEnd.currentEntity->e.shaderRGBA );
+	vec3_t at, step;
+	qboolean added;
+	const int copies = RB_DevoMotionCopies( at, step, &added );
+	VectorAdd( at, backEnd.currentEntity->e.origin, at );
+	for ( int i = 0; i < copies; i++ ) {
+		color4ub_t color;
+		RB_DevoMotionColor( backEnd.currentEntity->e.shaderRGBA, i, copies, added, color );
+		RB_AddQuadStamp( at, left, up, color );
+		VectorAdd( at, step, at );
+	}
 }
 
 /*
@@ -464,7 +659,7 @@ void RB_SurfaceTriangles( const srfTriangles_t *srf ) {
 			lightdir[0] = dv->lightdir[0];
 			lightdir[1] = dv->lightdir[1];
 			lightdir[2] = dv->lightdir[2];
-			lightdir[3] = 0.0;
+			lightdir[3] = dv->lightdir[3];	// (DevoGI: a map model's vertex number, see ParseTriSurf)
 			lightdir += 4;
 		}
 

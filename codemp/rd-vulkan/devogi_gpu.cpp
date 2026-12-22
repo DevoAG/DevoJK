@@ -46,6 +46,45 @@ Part of DevoJK by Devoted, licensed under GPLv2.
 
 #include "devogi_trace_spv.h"	// the compiled compute shader
 
+// the graphics card's own memory and whether it is built into the processor (DG_GpuMemory)
+static uint64_t	dg_gpuHeap;
+static bool		dg_gpuIntegrated;
+
+uint64_t DG_GpuMemory( bool *integrated )
+{
+	if ( integrated )
+		*integrated = dg_gpuIntegrated;
+	return dg_gpuHeap;
+}
+
+// the PC's memory: what is free right now and how much there is (0 and 0 if unknown)
+void DG_SystemMemory( uint64_t *available, uint64_t *total )
+{
+	*available = *total = 0;
+#ifdef _WIN32
+	MEMORYSTATUSEX m;
+	m.dwLength = sizeof( m );
+	if ( GlobalMemoryStatusEx( &m ) ) {
+		*available = m.ullAvailPhys;
+		*total = m.ullTotalPhys;
+	}
+#elif defined( __linux__ )
+	// MemAvailable counts the file cache the system gives back when asked
+	FILE *f = fopen( "/proc/meminfo", "r" );
+	if ( !f )
+		return;
+	char line[256];
+	unsigned long long kb;
+	while ( fgets( line, sizeof( line ), f ) ) {
+		if ( sscanf( line, "MemAvailable: %llu kB", &kb ) == 1 )
+			*available = kb * 1024ULL;
+		else if ( sscanf( line, "MemTotal: %llu kB", &kb ) == 1 )
+			*total = kb * 1024ULL;
+	}
+	fclose( f );
+#endif
+}
+
 // ---- the Vulkan functions we use, loaded by hand ----
 #define DG_VK_FUNCS \
 	F( vkGetPhysicalDeviceProperties ) F( vkGetPhysicalDeviceQueueFamilyProperties ) \
@@ -285,6 +324,12 @@ static bool dg_init_device( void ) {
 	snprintf( dg.name, sizeof( dg.name ), "%s", props.deviceName );
 	dg.maxGroupsX = props.limits.maxComputeWorkGroupCount[0];
 	dg_vkGetPhysicalDeviceMemoryProperties( dg.physical, &dg.memProps );
+	// its memory, for the bake's budget (DG_GpuMemory): the biggest heap of its own
+	dg_gpuIntegrated = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+	dg_gpuHeap = 0;
+	for ( uint32_t i = 0; i < dg.memProps.memoryHeapCount; i++ )
+		if ( ( dg.memProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ) && dg.memProps.memoryHeaps[i].size > dg_gpuHeap )
+			dg_gpuHeap = dg.memProps.memoryHeaps[i].size;
 
 	// a queue that can run compute shaders
 	uint32_t nq = 0;

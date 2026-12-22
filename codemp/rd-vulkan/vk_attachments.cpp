@@ -428,8 +428,8 @@ void vk_create_attachments( void )
 
     // depth
     {
-	    const qboolean allowSampled = (vk.ssaoActive || vk.motionBlurActive || vk.ssrActive) ? qtrue : qfalse;
-	    const qboolean allowTransient = (vk.fboActive && ( vk.bloomActive || vk.dglowActive || vk.ssaoActive || vk.motionBlurActive || vk.ssrActive)) ? qfalse : qtrue;
+	    const qboolean allowSampled = (vk.ssaoActive || vk.motionBlurActive || vk.rtreflActive || vk.softSpritesActive) ? qtrue : qfalse;
+	    const qboolean allowTransient = (vk.fboActive && ( vk.bloomActive || vk.dglowActive || vk.ssaoActive || vk.motionBlurActive || vk.rtreflActive || vk.softSpritesActive)) ? qfalse : qtrue;
 
         create_depth_attachment( glConfig.vidWidth, glConfig.vidHeight, (VkSampleCountFlagBits)vkSamples,
             &vk.depth.image, &vk.depth.image_view, allowTransient, allowSampled );
@@ -441,6 +441,10 @@ void vk_create_attachments( void )
     {
         create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 
             &vk.depth.extract.image, &vk.depth.extract.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        // DevoJK soft sprites: the same kind of image, of their own (the extract image holds
+        // the last frame's depth while the world is drawn, for the reflections)
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            &vk.depth.soft.image, &vk.depth.soft.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
     }
 
     #ifdef VK_PBR_BRDFLUT
@@ -466,34 +470,34 @@ void vk_create_attachments( void )
         }
     #endif
 
-    // DevoJK: screen-space reflections - the picture the rays look into, and the
-    // reflections made from it (see vk_ssr_capture)
-    if ( vk.ssrActive )
+    // DevoJK: ray-traced reflections - the picture the rays look into, and the
+    // reflections made from it (see vk_rtrefl_capture)
+    if ( vk.rtreflActive )
     {
         // the picture at the rays' size (r_devoRTQuality: half the screen's by default), a
         // half and a quarter of that: the largest on top, the other two side by side under
-        // it (see vk_ssr_capture). (Even sizes: the shaders find where the top part ends
+        // it (see vk_rtrefl_capture). (Even sizes: the shaders find where the top part ends
         // as two thirds of the image's height)
         // (fullrender: a ray for every pixel)
         const float q = R_DevoFullRender_Active() ? 1.0f : Com_Clamp( 0.25f, 1.0f, r_devoRTQuality->value );
-        vk.ssr.w1 = MAX( (int)( glConfig.vidWidth * q ) & ~1, 4 );  vk.ssr.h1 = MAX( (int)( glConfig.vidHeight * q ) & ~1, 4 );
-        vk.ssr.w2 = MAX( vk.ssr.w1 / 2, 2 );          vk.ssr.h2 = MAX( vk.ssr.h1 / 2, 2 );
-        vk.ssr.w3 = MAX( vk.ssr.w2 / 2, 1 );          vk.ssr.h3 = MAX( vk.ssr.h2 / 2, 1 );
-        create_color_attachment( vk.ssr.w1, vk.ssr.h1 + vk.ssr.h2, VK_SAMPLE_COUNT_1_BIT, vk.color_format,
+        vk.rtrefl.w1 = MAX( (int)( glConfig.vidWidth * q ) & ~1, 4 );  vk.rtrefl.h1 = MAX( (int)( glConfig.vidHeight * q ) & ~1, 4 );
+        vk.rtrefl.w2 = MAX( vk.rtrefl.w1 / 2, 2 );          vk.rtrefl.h2 = MAX( vk.rtrefl.h1 / 2, 2 );
+        vk.rtrefl.w3 = MAX( vk.rtrefl.w2 / 2, 1 );          vk.rtrefl.h3 = MAX( vk.rtrefl.h2 / 2, 1 );
+        create_color_attachment( vk.rtrefl.w1, vk.rtrefl.h1 + vk.rtrefl.h2, VK_SAMPLE_COUNT_1_BIT, vk.color_format,
             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-            &vk.ssr.color_image, &vk.ssr.color_image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+            &vk.rtrefl.color_image, &vk.rtrefl.color_image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
         // (four channels with a full alpha: how far each reflection is to be trusted)
-        create_color_attachment( vk.ssr.w1, vk.ssr.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+        create_color_attachment( vk.rtrefl.w1, vk.rtrefl.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-            &vk.ssr.result.image, &vk.ssr.result.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
-        create_color_attachment( vk.ssr.w1, vk.ssr.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+            &vk.rtrefl.result.image, &vk.rtrefl.result.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        create_color_attachment( vk.rtrefl.w1, vk.rtrefl.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-            &vk.ssr.blur.image, &vk.ssr.blur.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+            &vk.rtrefl.blur.image, &vk.rtrefl.blur.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
         for ( i = 0; i < 2; i++ )
-            create_color_attachment( vk.ssr.w1, vk.ssr.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+            create_color_attachment( vk.rtrefl.w1, vk.rtrefl.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                &vk.ssr.history[i].image, &vk.ssr.history[i].image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
-        vk.ssr.valid = qfalse;
+                &vk.rtrefl.history[i].image, &vk.rtrefl.history[i].image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        vk.rtrefl.valid = qfalse;
     }
 
     // motion blur: velocity, its tiles and their neighbourhoods, and the blurred picture
@@ -678,6 +682,7 @@ void vk_destroy_attachments( void )
 
 #ifdef USE_VK_PBR
     vk_destroy_image( &vk.depth.extract.image, &vk.depth.extract.image_view );
+    vk_destroy_image( &vk.depth.soft.image, &vk.depth.soft.image_view );
 
 #ifdef VK_PBR_BRDFLUT
     vk_destroy_image( &vk.brdflut_image, &vk.brdflut_image_view );
@@ -696,12 +701,12 @@ void vk_destroy_attachments( void )
         vk_destroy_image( &vk.ssao.blur.image, &vk.ssao.blur.image_view );
     }
 #endif
-    vk_destroy_image( &vk.ssr.color_image, &vk.ssr.color_image_view );
-    vk_destroy_image( &vk.ssr.result.image, &vk.ssr.result.image_view );
-    vk_destroy_image( &vk.ssr.blur.image, &vk.ssr.blur.image_view );
-    vk_destroy_image( &vk.ssr.history[0].image, &vk.ssr.history[0].image_view );
-    vk_destroy_image( &vk.ssr.history[1].image, &vk.ssr.history[1].image_view );
-    vk.ssr.valid = qfalse;
+    vk_destroy_image( &vk.rtrefl.color_image, &vk.rtrefl.color_image_view );
+    vk_destroy_image( &vk.rtrefl.result.image, &vk.rtrefl.result.image_view );
+    vk_destroy_image( &vk.rtrefl.blur.image, &vk.rtrefl.blur.image_view );
+    vk_destroy_image( &vk.rtrefl.history[0].image, &vk.rtrefl.history[0].image_view );
+    vk_destroy_image( &vk.rtrefl.history[1].image, &vk.rtrefl.history[1].image_view );
+    vk.rtrefl.valid = qfalse;
     vk_destroy_image( &vk.motionBlur.velocity.image, &vk.motionBlur.velocity.image_view );
     vk_destroy_image( &vk.motionBlur.tile.image, &vk.motionBlur.tile.image_view );
     vk_destroy_image( &vk.motionBlur.neighbor.image, &vk.motionBlur.neighbor.image_view );

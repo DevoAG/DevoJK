@@ -373,15 +373,15 @@ static void vk_update_camera_constants( const trRefdef_t *refdef, const viewParm
 	Com_Memcpy( uniform.viewOrigin, refdef->vieworg, sizeof( vec3_t) );
 	uniform.viewOrigin[3] = refdef->floatTime;
 
-	// DevoJK: screen-space reflections were made from the last frame (vk_ssr_capture):
+	// DevoJK: ray-traced reflections were made from the last frame (vk_rtrefl_capture):
 	// only in the player's own view of the same map - not while the cubemaps are taken, in
 	// a portal, a sky portal or a view without the map
-	if ( vk.ssrActive && vk.ssr.valid && vk.ssr.world == tr.world && tr.world
+	if ( vk.rtreflActive && vk.rtrefl.valid && vk.rtrefl.world == tr.world && tr.world
 		&& viewParms->targetCube == NULL && viewParms->portalView == PV_NONE
 		&& !( refdef->rdflags & ( RDF_NOWORLDMODEL | RDF_SKYBOXPORTAL ) ) ) {
-		Com_Memcpy( uniform.ssrPrevClip, vk.ssr.clip, sizeof( vk.ssr.clip ) );
-		uniform.ssrParams[0] = 1.0f;
-		uniform.ssrParams[1] = 1.0f;	// (their strength)
+		Com_Memcpy( uniform.rtreflPrevClip, vk.rtrefl.clip, sizeof( vk.rtrefl.clip ) );
+		uniform.rtreflParams[0] = 1.0f;
+		uniform.rtreflParams[1] = 1.0f;	// (their strength)
 	}
 
 	/*
@@ -882,7 +882,7 @@ static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems, qboolean 
 
 		// push constants
 		// use push constants for materials as well?
-		vk_update_mvp( drawItem.mvp );
+		vk_update_mvp( drawItem.mvp, drawItem.devoFlow );
 		
 		// model vbo
 		if ( drawItem.ibo != nullptr ) 
@@ -989,11 +989,60 @@ static void RB_BindAllDescriptorSets( const DrawItem& drawItem )
 	}
 }
 
-static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
+static cvar_t *RB_DevoPrepassCvar( void )
 {
 	static cvar_t *prepass = ri.Cvar_Get( "r_devoDepthPrepass", "1", CVAR_ARCHIVE, "DevoJK: draw the map's solid surfaces into the depth buffer first, so each pixel is lit only once (same picture, faster)\n 0: off\n 1: on" );
-	if ( prepass->integer && vk.renderPassIndex == RENDER_PASS_MAIN && !backEnd.isGlowPass && !backEnd.refractionFill
-		&& !backEnd.viewParms.devoShadow && backEnd.viewParms.targetCube == nullptr && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+	return prepass;
+}
+
+// whether the view being drawn now gets the depth pre-pass (see RB_SubmitRenderPass)
+static qboolean RB_DevoPrepassView( void )
+{
+	return ( RB_DevoPrepassCvar()->integer && vk.renderPassIndex == RENDER_PASS_MAIN && !backEnd.isGlowPass && !backEnd.refractionFill
+		&& !backEnd.viewParms.devoShadow && backEnd.viewParms.targetCube == nullptr && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) ? qtrue : qfalse;
+}
+
+/*
+DevoJK soft sprites: smoke, fire and glows are flat cards, and where one cuts into a floor
+or a wall it shows a hard straight line. Each sprite pixel now compares its own distance
+with the solid world's behind it, and fades out over the last stretch (gen_frag). The world's
+distances are taken right after the depth pre-pass - the solid map is in the depth buffer
+then and nothing is lit yet: the main pass pauses, the depth goes into an image of its own
+(vk_depth_extract_soft), and the drawing carries on in the same pictures (the post-effects
+pass is the main pass that keeps what was drawn). Only the player's own views: mirrors,
+portals and the sky's own view have no pre-pass.
+
+RB_DevoSoftSprites says so while the draws are put in the list (vk_shade_geometry picks the
+image then); RB_DevoSoftDepth does it when the list is played back.
+*/
+qboolean RB_DevoSoftSprites( void )
+{
+	return ( vk.softSpritesActive && vk.depth.extract.enabled && vk.depth.soft.framebuffer && RB_DevoPrepassView()
+		&& backEnd.viewParms.portalView == PV_NONE && !( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) ) ? qtrue : qfalse;
+}
+
+static void RB_DevoSoftDepth( const Pass& renderPass )
+{
+	vk_end_render_pass();
+	vk_depth_extract_soft( glConfig.vidWidth, glConfig.vidHeight );
+
+	vk.renderPassIndex = RENDER_PASS_MAIN;	// (the main pass's programs fit the one that keeps its pictures)
+	vk.renderWidth = glConfig.vidWidth;
+	vk.renderHeight = glConfig.vidHeight;
+	vk.renderScaleX = vk.renderScaleY = 1.0f;
+	vk_begin_render_pass( vk.render_pass.postfx.blend.handle, vk.framebuffers.main[vk.cmd->swapchain_image_index], qfalse, vk.renderWidth, vk.renderHeight );
+
+	// the copy bound its own program and image: everything is bound again for the lit draws
+	vk.cmd->last_pipeline = VK_NULL_HANDLE;
+	vk.cmd->depth_range = DEPTH_RANGE_COUNT;
+	Com_Memset( &vk.cmd->scissor_rect, 0, sizeof( vk.cmd->scissor_rect ) );
+	if ( renderPass.numDrawItems )
+		RB_BindAllDescriptorSets( renderPass.drawItems[0] );
+}
+
+static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
+{
+	if ( RB_DevoPrepassView() ) {
 		int n = 0;
 		for ( int i = 0; i < renderPass.numDrawItems && !n; i++ )
 			n += RB_DevoPrepassItem( renderPass.drawItems[i] ) ? 1 : 0;
@@ -1008,6 +1057,10 @@ static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
 			RB_BindAllDescriptorSets( renderPass.drawItems[0] );
 		}
 	}
+	// (also without pre-pass items: the image then holds nothing in the way, and the sprites
+	// it was picked for while the list was made read that rather than an older view's depth)
+	if ( RB_DevoSoftSprites() )
+		RB_DevoSoftDepth( renderPass );
 	RB_DrawItems ( renderPass.numDrawItems, renderPass.drawItems );
 }
 
@@ -1505,10 +1558,10 @@ static void vk_postfx_pass(void)
 	// ~sunny, transition to z-prepass later
 	vk_depth_extract( glConfig.vidWidth, glConfig.vidHeight );
 
-	// DevoJK: the screen-space reflections in this frame's picture, for the next frame's
+	// DevoJK: the ray-traced reflections in this frame's picture, for the next frame's
 	// shiny surfaces (before the SSAO and the motion blur change the picture)
 	if ( mainView )
-		vk_ssr_capture();
+		vk_rtrefl_capture();
 
 	// extract
 #ifdef USE_VK_SSAO

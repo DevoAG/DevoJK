@@ -58,5 +58,11 @@ bool	DG_GpuTrace( const dgGpuRay *rays, dgGpuHit *hits, size_t count, bool anyHi
 // frees the GPU objects (safe to call when DG_GpuBegin failed)
 void	DG_GpuEnd( void );
 
+// the memory of the GPU DG_GpuBegin picked: its biggest heap of its own (0 before it ran),
+// and whether it is built into the processor and so shares the PC's memory
+uint64_t	DG_GpuMemory( bool *integrated );
+// the PC's memory in bytes: free right now and in all (both 0 where it can't be read)
+void	DG_SystemMemory( uint64_t *available, uint64_t *total );
+
 // the GPU's name, for messages ("" when not running)
 const char *DG_GpuName( void );

@@ -1772,6 +1772,7 @@ typedef struct trGlobals_s {
 	image_t					*dlightImage;		// inverse-quare highlight for projective adding
 	image_t					*flareImage;
 	image_t					*whiteImage;		// full of 0xff
+	image_t					*devoVertexMask;	// DevoJK: the lamp masks of the map's models, per vertex (live lighting), or NULL
 	image_t					*blackImage;			
 	image_t					*identityLightImage;// full of tr.identityLightByte
 #ifdef VK_CUBEMAP
@@ -2151,6 +2152,7 @@ extern cvar_t	*r_ssao_falloff;
 #endif
 extern cvar_t	*r_motionBlur;
 extern cvar_t	*r_devoRT;
+extern cvar_t	*r_devoSoftSprites;
 extern cvar_t	*r_devoRTView;
 extern cvar_t	*r_devoRTQuality;
 void		R_DevoRT_BuildWorld( const world_t *w );
@@ -2784,6 +2786,7 @@ struct DrawItem
 	Vk_Depth_Range		depthRange;
 	qboolean			polygonOffset;
 	qboolean			reset_uniform;
+	float				devoFlow[8];		// DevoJK: how far each texture flows during the shutter time (DEVO_FLOW_FLOATS)
 
 	qboolean			indexed;			// draw type
 	qboolean			indexedIndirect;	// draw type
@@ -2912,6 +2915,13 @@ void		R_DevoGI_Register( void );
 byte		*R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader_t *header, int maxScale, int *outPageSize, int *outNumPages );
 const char	*R_DevoGI_FindShaderText( const char *shaderName );
 void		R_DevoGI_PatchVertexColors( byte *fileBase, const dheader_t *header );
+qboolean	R_DevoGI_VertexMasks( void );	// map models lit live: their vertices are numbered for the vertex mask image
+qboolean	RB_DevoSoftSprites( void );	// DevoJK: effect sprites of this view fade where they meet the world (tr_backend.cpp)
+void		R_DevoGI_ResetMapModels( void );	// DevoJK: a new map, the map models' list is made again (tr_world.cpp)
+void		R_DevoGI_AddLampViewMapModels( void );	// DevoJK: the map models in a lamp's shadow view (tr_world.cpp)
+// the vertex mask image's width: one pixel per draw vertex, this many to a row (the
+// vertex shader works out the same place, see gen_vert)
+#define DEVO_VMASK_WIDTH	1024
 void		R_DevoLights_Extract( const char *mapName, const byte *fileBase, const dheader_t *header );
 void		R_DevoLights_AddToScene( const vec3_t viewOrg, int freeSlots );
 void		R_DevoLights_List_f( void );
@@ -2924,6 +2934,7 @@ const byte	*R_DevoGI_LightDirMap( int page, int size );	// one page of the low s
 qboolean	R_DevoGI_LiveActive( void );
 qboolean	R_DevoGI_MoverLighting( void );
 qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis );
+qboolean	R_DevoGI_LightFromDirs( const vec3_t point, const vec3_t *dirs, int count, vec3_t *out );	// DevoJK: round, lit smoke
 void		R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *uniform );
 qboolean	R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade );
 void		R_DevoGI_SunShadowDrawn( const viewParms_t *view );

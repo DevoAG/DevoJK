@@ -22,6 +22,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "tr_local.h"
+#include <algorithm>
+#include <vector>
 
 inline void Q_CastShort2Float( float *f, const short *s )
 {
@@ -1566,3 +1568,73 @@ void R_AddWorldSurfaces ( viewParms_t *viewParms, trRefdef_t *refdef ) {
 	}
 #endif // USE_PMLIGHT
 }
+
+/*
+DevoJK: the map's own models (misc_model, built into the map as vertex-lit triangles) in
+the near lamps' shadow views. High spec lights them live from the lamps, but their lamp
+shadows came only from the baked per-vertex masks - a few corners each, so a crate's
+shadow on itself or on the machine next to it was a blur or nothing. Now, where a live
+lamp with a shadow view is near (see R_DevoGI_LampShadowViews), the models around it are
+drawn into its views like the players are: they throw crisp shadows on themselves, on
+each other and on the floor, and take them. Low spec keeps its baked vertex light.
+
+The list of such surfaces is made once per map: vertex-lit triangle soups that are solid.
+*/
+typedef struct {
+	msurface_t	*surf;
+	vec3_t		centre;
+	float		radius;
+} devoMapModelSurf_t;
+
+static std::vector<devoMapModelSurf_t>	devo_mapModelSurfs;
+static const world_t					*devo_mapModelWorld = NULL;
+
+// a new map: the list points into the old map's surfaces, so it is made again. (tr.world
+// is the same pointer for every map: it alone never told a new map apart, and the list
+// kept the freed surfaces of the map before - loading a second map crashed.)
+void R_DevoGI_ResetMapModels( void )
+{
+	devo_mapModelWorld = NULL;
+	devo_mapModelSurfs.clear();
+}
+
+static void R_DevoMapModelSurfs_Build( void )
+{
+	if ( devo_mapModelWorld == tr.world )
+		return;
+	devo_mapModelWorld = tr.world;
+	devo_mapModelSurfs.clear();
+	if ( !tr.world )
+		return;
+	for ( int i = 0; i < tr.world->numsurfaces; i++ ) {
+		msurface_t *surf = &tr.world->surfaces[i];
+		const shader_t *sh = surf->shader;
+		if ( !surf->data || *surf->data != SF_TRIANGLES || !sh || sh->isSky || sh->sort != SS_OPAQUE
+			|| sh->lightmapIndex[0] != LIGHTMAP_BY_VERTEX )
+			continue;
+		const srfTriangles_t *tri = (const srfTriangles_t *)surf->data;
+		devoMapModelSurf_t m;
+		m.surf = surf;
+		VectorAdd( tri->bounds[0], tri->bounds[1], m.centre );
+		VectorScale( m.centre, 0.5f, m.centre );
+		m.radius = Distance( tri->bounds[1], m.centre );
+		devo_mapModelSurfs.push_back( m );
+	}
+}
+
+// a closest lamp's shadow view: the map models in its reach and in this side of its cube
+void R_DevoGI_AddLampViewMapModels( void )
+{
+	R_DevoMapModelSurfs_Build();
+	const float reach = tr.viewParms.devoShadowRange;
+	// (the world's own placement, as R_AddWorldSurfaces has it)
+	tr.ori = tr.viewParms.world;
+	for ( const devoMapModelSurf_t &m : devo_mapModelSurfs ) {
+		if ( Distance( m.centre, tr.viewParms.ori.origin ) > reach + m.radius )
+			continue;
+		if ( R_CullPointAndRadius( m.centre, m.radius ) == CULL_OUT )
+			continue;
+		R_AddDrawSurf( m.surf->data, REFENTITYNUM_WORLD, m.surf->shader, m.surf->fogIndex, m.surf->cubemapIndex );
+	}
+}
+

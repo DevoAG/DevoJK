@@ -4,7 +4,7 @@
 #include "global.h"
 
 /*
-DevoJK: screen-space reflections, pass 3 - this frame's reflections blended into those of
+DevoJK: ray-traced reflections, pass 3 - this frame's reflections blended into those of
 the frames before.
 
 A ray that just misses a thin lamp in one frame and meets it in the next makes the
@@ -25,8 +25,8 @@ layout(set = 2, binding = 0) uniform sampler2D history_texture;		// the frames b
 layout(location = 0) in vec2 frag_tex_coord;
 layout(location = 0) out vec4 out_color;
 
-layout(push_constant) uniform SSRParams {
-	vkSSR_t push;
+layout(push_constant) uniform RTReflParams {
+	vkRTRefl_t push;
 };
 
 void main()

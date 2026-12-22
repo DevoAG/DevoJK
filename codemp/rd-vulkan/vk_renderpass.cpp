@@ -169,7 +169,9 @@ static void vk_create_main_renderpass( void )
     def->attachments[1].samples              = (VkSampleCountFlagBits)vkSamples;
     def->attachments[1].loadOp               = VK_ATTACHMENT_LOAD_OP_CLEAR;
     def->attachments[1].stencilLoadOp        = glConfig.stencilBits ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    if ( vk.bloomActive || vk.dglowActive || vk.refractionActive ) {
+    // (DevoJK: also when the depth is extracted: the soft sprites pause the pass after the
+    // depth pre-pass and carry on with what it drew, see RB_DevoSoftDepth)
+    if ( vk.bloomActive || vk.dglowActive || vk.refractionActive || vk.depth.extract.enabled ) {
         def->attachments[1].storeOp          = VK_ATTACHMENT_STORE_OP_STORE; // keep it for post-bloom/dynamic-glow pass
         def->attachments[1].stencilStoreOp   = glConfig.stencilBits ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     }
@@ -190,7 +192,7 @@ static void vk_create_main_renderpass( void )
 #else
         def->attachments[2].loadOp           = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 #endif
-        if ( vk.bloomActive || vk.dglowActive || vk.refractionActive )
+        if ( vk.bloomActive || vk.dglowActive || vk.refractionActive || vk.depth.extract.enabled )
             def->attachments[2].storeOp      = VK_ATTACHMENT_STORE_OP_STORE; // keep it for post-bloom/dynamic-glow pass
         else
             def->attachments[2].storeOp      = VK_ATTACHMENT_STORE_OP_DONT_CARE; // Intermediate storage (not written)
@@ -912,8 +914,8 @@ void vk_create_render_passes()
         vk_create_motionblur_renderpass( &vk.render_pass.motionBlur.velocity, VK_FORMAT_R16G16_SFLOAT, "motion blur velocity" );
         vk_create_motionblur_renderpass( &vk.render_pass.motionBlur.result, vk.color_format, "motion blur result" );
     }
-    if ( vk.ssrActive )
-        vk_create_motionblur_renderpass( &vk.render_pass.ssr, VK_FORMAT_R16G16B16A16_SFLOAT, "screen-space reflections" );
+    if ( vk.rtreflActive )
+        vk_create_motionblur_renderpass( &vk.render_pass.rtrefl, VK_FORMAT_R16G16B16A16_SFLOAT, "ray-traced reflections" );
 #endif
 }
 
@@ -966,7 +968,7 @@ void vk_destroy_render_passes( void )
 #endif
     vk_destroy_render_pass( &vk.render_pass.motionBlur.velocity );
     vk_destroy_render_pass( &vk.render_pass.motionBlur.result );
-    vk_destroy_render_pass( &vk.render_pass.ssr );
+    vk_destroy_render_pass( &vk.render_pass.rtrefl );
 #endif
 }
 

@@ -83,9 +83,8 @@ static void vk_transition_depth_for_graphics(VkCommandBuffer cmd, VkImage image,
 	}
 }
 
-static void vk_begin_depth_extract_render_pass( void )
+static void vk_begin_depth_extract_render_pass( VkFramebuffer frameBuffer )
 {
-    VkFramebuffer frameBuffer = vk.depth.extract.framebuffer;
 
 #ifdef USE_VK_IMGUI
     vk.renderWidth = glConfig.vidWidth;
@@ -100,10 +99,10 @@ static void vk_begin_depth_extract_render_pass( void )
     vk_begin_render_pass( vk.depth.extract.render_pass.handle, frameBuffer, qfalse, vk.renderWidth, vk.renderHeight );
 }
 
-void vk_depth_extract( uint32_t width, uint32_t height )
+static void vk_depth_extract_to( VkFramebuffer frameBuffer, uint32_t width, uint32_t height )
 {
     vk_transition_depth_for_graphics( vk.cmd->command_buffer, vk.depth.image, qtrue );
-    vk_begin_depth_extract_render_pass();
+    vk_begin_depth_extract_render_pass( frameBuffer );
 
     qvkCmdBindPipeline( vk.cmd->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.depth.extract.pipeline );
     qvkCmdBindDescriptorSets( vk.cmd->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.depth.extract.pipeline_layout, 0, 1, &vk.depth.sampler_descriptor, 0, NULL );
@@ -127,4 +126,19 @@ void vk_depth_extract( uint32_t width, uint32_t height )
 
     vk_end_render_pass();
     vk_transition_depth_for_graphics( vk.cmd->command_buffer, vk.depth.image,  qfalse );
+}
+
+void vk_depth_extract( uint32_t width, uint32_t height )
+{
+	vk_depth_extract_to( vk.depth.extract.framebuffer, width, height );
+}
+
+/*
+DevoJK soft sprites: the solid world's eye depth, right after the depth pre-pass and before
+anything is lit, into an image of its own (the extract image keeps the last frame's depth
+for the reflections until the frame is done). See RB_DevoSoftDepth.
+*/
+void vk_depth_extract_soft( uint32_t width, uint32_t height )
+{
+	vk_depth_extract_to( vk.depth.soft.framebuffer, width, height );
 }

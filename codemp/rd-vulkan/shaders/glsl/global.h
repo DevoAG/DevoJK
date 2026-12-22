@@ -40,9 +40,9 @@
 #define VK_DESC_PBR_CUBEMAP				8
 #define VK_DESC_PBR_DELUXE				9
 #define VK_DESC_DEVO_MASK				10	// DevoJK: DevoGI lamp shadow masks of the lightmap
-#define VK_DESC_DEVO_SSR_COLOR			11	// DevoJK: the finished screen-space reflections of the last frame
-#define VK_DESC_DEVO_SSR_DEPTH			12	// DevoJK: the last frame's eye depth, for screen-space reflections
-#define VK_DESC_DEVO_SSR_PICTURE		13	// DevoJK: glass's own ray-traced reflections: the rays' data and the last frame's picture
+#define VK_DESC_DEVO_RTREFL_COLOR			11	// DevoJK: the finished ray-traced reflections of the last frame
+#define VK_DESC_DEVO_RTREFL_DEPTH			12	// DevoJK: the last frame's eye depth, for ray-traced reflections
+#define VK_DESC_DEVO_RTREFL_PICTURE		13	// DevoJK: glass's own ray-traced reflections: the rays' data and the last frame's picture
 #define VK_DESC_COUNT					14
 #else
 #define VK_DESC_COUNT					5
@@ -131,14 +131,14 @@ STRUCT(
 , vkUniformBones_t)
 
 // camera
-// DevoJK: ssrPrevClip takes a point in the world to where it was on the last frame's
-// screen (that frame's projection * view, y flipped as the pipelines draw it); ssrParams.x
-// is 1 when this view may use screen-space reflections (the player's own view, with a
+// DevoJK: rtreflPrevClip takes a point in the world to where it was on the last frame's
+// screen (that frame's projection * view, y flipped as the pipelines draw it); rtreflParams.x
+// is 1 when this view may use ray-traced reflections (the player's own view, with a
 // last frame of the same map to look into), y = how strong they are
 STRUCT(
     VEC4( viewOrigin )
-    MAT4( ssrPrevClip )
-    VEC4( ssrParams )
+    MAT4( rtreflPrevClip )
+    VEC4( rtreflParams )
 , vkUniformCamera_t)
 
 // fog
@@ -232,9 +232,10 @@ STRUCT (
         PAD3                ( pad0 )
 		VEC4				( specularScale )
 		VEC4				( normalScale )
-		// DevoJK: x = 1 for the map's own surfaces, which may use screen-space reflections
-		// (the shader needs the spot in world space, which a moving model doesn't give)
-		VEC4				( devoSSR )
+		// DevoJK: x = 1 for the map's own surfaces, which may use ray-traced reflections
+		// (the shader needs the spot in world space, which a moving model doesn't give);
+		// y = 1 for a stage that blends by its alpha (glass), where a low alpha is see-through
+		VEC4				( devoRTRefl )
     , vkUniformGlobal_t )
 
     #undef TCMOD_T
@@ -319,8 +320,9 @@ STRUCT (
 	    VEC4				( devo_tile_rect )
 	    // x: how many lights at the start of the list a low spec pixel looks at (the game's
 	    // own lights and the light sources throwing a character's shadow come first);
-	    // y: how many of them are the game's own lights (sabers, shots) - all that high
-	    // spec beyond r_devoGI_blendRadius looks at: out there everything else is baked
+	    // y: how many of them are the game's own lights (sabers, shots); z: the test
+	    // switches (r_devoGI_debugSkip); w: high spec, how far from the player the live
+	    // light keeps its detail (0 = everywhere, see devoFar in gen_frag)
 	    VEC4				( devo_far )
 	    VEC4				( devo_view_fwd )	// the view's forward axis (xyz) and the camera's distance along it (w), for the slices
 	    // the lights of each baked mask channel, and [DEVO_MASK_CHANNELS] the ones drawn
@@ -403,7 +405,7 @@ STRUCT (
 , vkMotionBlur_t )
 
 /*
-DevoJK screen-space reflections (one push block for all their passes):
+DevoJK ray-traced reflections (one push block for all their passes):
 eye        - x: ax, y: cx, z: ay (eye position from a pixel and its depth, as in the motion
              blur above), w: where the half-size picture ends in the shrunk picture's image
 params     - xy: the blur's step between samples, in half-size pixels; z: shifts where the
@@ -415,11 +417,11 @@ up         - xyz: the world's up direction in eye space; w: not used
 
 // The traced and the half blurred image carry a second number in their alpha: how far the
 // reflected thing lies behind the mirror, seen from the eye (0 = right at the surface, 1 =
-// far), in 16 steps. The blur needs it - see ssr_blur.frag. Sharp ones get the small
+// far), in 16 steps. The blur needs it - see rtrefl_blur.frag. Sharp ones get the small
 // numbers, where a 16-bit float is finest.
-#define DEVO_SSR_PACK( trust, far )	( floor( clamp( far, 0.0, 1.0 ) * 15.0 + 0.5 ) * 2.0 + clamp( trust, 0.0, 1.0 ) )
-#define DEVO_SSR_FAR( a )			( floor( ( a ) * 0.5 ) / 15.0 )
-#define DEVO_SSR_TRUST( a )			( ( a ) - floor( ( a ) * 0.5 ) * 2.0 )
+#define DEVO_RTREFL_PACK( trust, far )	( floor( clamp( far, 0.0, 1.0 ) * 15.0 + 0.5 ) * 2.0 + clamp( trust, 0.0, 1.0 ) )
+#define DEVO_RTREFL_FAR( a )			( floor( ( a ) * 0.5 ) / 15.0 )
+#define DEVO_RTREFL_TRUST( a )			( ( a ) - floor( ( a ) * 0.5 ) * 2.0 )
 STRUCT (
 	VEC4	( eye )
 	VEC4	( params )
@@ -427,7 +429,7 @@ STRUCT (
 	VEC4	( prev_y )
 	VEC4	( prev_w )
 	VEC4	( up )
-, vkSSR_t )
+, vkRTRefl_t )
 
 // moving-model spheres per frame in the motion blur buffer: eye-space centre and radius,
 // then eye-space motion since the previous frame (w: 1 = the player's own model)

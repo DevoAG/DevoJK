@@ -5,7 +5,7 @@
 
 /*
 DevoJK: ray-traced reflections, the trace (when r_devoRT is on; see tr_devo_rt.cpp and
-vk_ssr_capture).
+vk_rtrefl_capture).
 
 Drawn at a part of the screen's size (r_devoRTQuality, half by default): for every pixel the surface's place and direction are
 worked out from the depth, as in the screen-space trace, and the reflected ray is shot
@@ -19,7 +19,7 @@ in a plain lit grey. Where the hit is in the picture and nothing stands in front
 picture itself is better - every detail of the texture, the real light, players - so it
 is taken from there, fading into the ray's own colour towards the screen's edges and
 wherever the hit is hidden. The surfaces then read the result as they read the
-reflections' usual result (colour times trust, see DEVO_SSR_PACK); a ray that hits nothing (the
+reflections' usual result (colour times trust, see DEVO_RTREFL_PACK); a ray that hits nothing (the
 sky, the far distance) leaves the surface to its cubemap.
 
 Test views (push.params.x, from r_devoRTView): 1 = how far each ray went, 2 = how many
@@ -58,13 +58,13 @@ layout(std430, set = 5, binding = 0) readonly buffer RTModels {
 layout(location = 0) in vec2 frag_tex_coord;
 layout(location = 0) out vec4 out_color;
 
-layout(push_constant) uniform SSRParams {
-	vkSSR_t push;
+layout(push_constant) uniform RTReflParams {
+	vkRTRefl_t push;
 };
 
-#include "common/ssr_surface.glsl"
+#include "common/rtrefl_surface.glsl"
 
-// the picture's sizes, packed (see SSR_ShrinkPicture): 1 = the largest on top, 2 and 3 =
+// the picture's sizes, packed (see RTRefl_ShrinkPicture): 1 = the largest on top, 2 and 3 =
 // a half and a quarter of it side by side below
 vec3 picture_level( vec2 uv, int level )
 {
@@ -123,7 +123,7 @@ vec3 heat( float x )
 
 void main()
 {
-	out_color = vec4( 0.0, 0.0, 0.0, DEVO_SSR_PACK( 0.0, 1.0 ) );
+	out_color = vec4( 0.0, 0.0, 0.0, DEVO_RTREFL_PACK( 0.0, 1.0 ) );
 
 	ivec2 isize = textureSize( depth_texture, 0 );
 	vec2 size = vec2( isize );
@@ -181,7 +181,7 @@ void main()
 		if ( !hit )
 			return;		// (nothing hit: the cubemap, see gen_frag)
 		// how far behind the mirror it is, compared to the way from the eye (the blur's
-		// width, see ssr_blur.frag)
+		// width, see rtrefl_blur.frag)
 		float far = t / ( t + length( P ) );
 		// (fullrender: always the sharpest picture; the blur pass still softens far ones)
 		float lod = push.up.w > 0.5 ? 0.0 : clamp( far * 8.0, 0.0, 2.0 );
@@ -211,7 +211,7 @@ void main()
 		colour *= 1.0 - 0.45 * smoothstep( 0.05, 0.6, far );
 		// (no brighter than 8 times white, as the screen trace: one lamp pixel must not
 		// outshine a whole blur)
-		out_color = vec4( min( colour, vec3( 8.0 ) ), DEVO_SSR_PACK( 1.0, far ) );
+		out_color = vec4( min( colour, vec3( 8.0 ) ), DEVO_RTREFL_PACK( 1.0, far ) );
 	} else if ( push.params.x > 2.5 ) {
 		out_color = vec4( seen, 1.0 );
 	} else if ( push.params.x > 1.5 ) {

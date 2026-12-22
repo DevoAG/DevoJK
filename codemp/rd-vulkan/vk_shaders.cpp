@@ -204,12 +204,12 @@ void vk_create_shader_modules( void )
         vk.shaders.motionblur_copy_fs = SHADER_MODULE(motionblur_copy_frag_spv);
     }
 
-    // DevoJK: screen-space reflections
-    if ( vk.ssrActive )
+    // DevoJK: ray-traced reflections
+    if ( vk.rtreflActive )
     {
-        vk.shaders.ssr_rays_fs = SHADER_MODULE(ssr_rays_frag_spv);
-        vk.shaders.ssr_blur_fs = SHADER_MODULE(ssr_blur_frag_spv);
-        vk.shaders.ssr_history_fs = SHADER_MODULE(ssr_history_frag_spv);
+        vk.shaders.rtrefl_rays_fs = SHADER_MODULE(rtrefl_rays_frag_spv);
+        vk.shaders.rtrefl_blur_fs = SHADER_MODULE(rtrefl_blur_frag_spv);
+        vk.shaders.rtrefl_history_fs = SHADER_MODULE(rtrefl_history_frag_spv);
     }
 
 #ifdef USE_VK_SSAO
@@ -353,11 +353,11 @@ void vk_destroy_shader_modules( void )
     }
 
 
-    if ( vk.ssrActive )
+    if ( vk.rtreflActive )
     {
-        qvkDestroyShaderModule(vk.device, vk.shaders.ssr_rays_fs, NULL);
-        qvkDestroyShaderModule(vk.device, vk.shaders.ssr_blur_fs, NULL);
-        qvkDestroyShaderModule(vk.device, vk.shaders.ssr_history_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.rtrefl_rays_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.rtrefl_blur_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.rtrefl_history_fs, NULL);
     }
 
 #ifdef USE_VK_SSAO

@@ -199,8 +199,27 @@
 				if ( cosE * sqrt( sqrLightDist ) < 1.5 )
 					return 0.0;
 			}
-			float fade = 1.0 - ( sqrLightDist * sqrLightDist ) / ( radiusSqr * radiusSqr );
-			return cosE * fade * fade / ( sqrLightDist + light.normal.w );
+			float att;
+			if ( light.normal.w < 0.0 ) {
+				// a linear light entity: fades in a straight line to its reach (q3map2's
+				// strength - distance), not with the square of the distance
+				att = cosE * max( 0.0, 1.0 - sqrt( sqrLightDist ) / sqrt( radiusSqr ) );
+			} else {
+				float fade = 1.0 - ( sqrLightDist * sqrLightDist ) / ( radiusSqr * radiusSqr );
+				att = cosE * fade * fade / ( sqrLightDist + light.normal.w );
+			}
+			// a spotlight entity (axis.w < 0): only inside its cone, which at a distance t
+			// along axis is -axis.w * t wide and fades over its last 32 units, as q3map2
+			if ( light.axis.w < 0.0 ) {
+				vec3 off = -L * sqrt( sqrLightDist );
+				float along = dot( off, light.axis.xyz );
+				if ( along <= 0.0 )
+					return 0.0;
+				float coneRadius = -light.axis.w * along;
+				float side = length( off - light.axis.xyz * along );
+				att *= clamp( ( coneRadius - side ) / 32.0, 0.0, 1.0 );
+			}
+			return att;
 		}
 
 		/*
@@ -418,9 +437,20 @@
 			in bool devoLow,
 			in bool devoLampsBaked,
 			in bool devoBakedDir,		// the baked light's direction draws the relief (DevoBakedLamp), low spec and high spec alike
-			in bool devoFullBake )		// high spec beyond the circle: all light baked, no light source's
-										// real-time shadow - only the game's own lights (sabers, shots)
+			in float devoFar,			// high spec far from the player, 0..1: the live detail fades out
+										// (see devoFar in gen_frag)
+			in bool devoVertexLamps )	// a map model lit live: every lamp drawn in full inside its masks,
+										// which come from the model's vertices (see gen_frag)
 		{
+			/*
+			DevoGI high spec far from the player (devoFar 1): the live light keeps only what is
+			cheap - the lamps as their masks and the bake already have them, the sun with its
+			baked shadow, plain diffuse light. Highlights, height shadows, the near lamps'
+			shadows of what moves, the sun's live shadow maps and the lamps' exact rectangles
+			fade out on the way there, and out there aren't worked out at all.
+			*/
+			float devoKeep = 1.0 - devoFar;
+			bool devoFarOnly = devoFar > 0.999;
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
 
@@ -439,7 +469,7 @@
 			only the tiny shadows its weak light would leave inside the texture are left
 			out. (The sun always gets it.)
 			*/
-			int devoHeightBudget = 4;
+			int devoHeightBudget = devoFarOnly ? 0 : 4;
 			float devoHeightMin = 6.0 * max( u_lights.devo_sun_color.w, 1e-5 );
 			if ( u_lights.devo_tile_rect.z > 0.0 && u_lights.devo_tile_rect.w > 0.0 ) {
 				vec2 tuv = ( gl_FragCoord.xy - u_lights.devo_tile_rect.xy ) / u_lights.devo_tile_rect.zw;
@@ -454,15 +484,12 @@
 			}
 
 			// a low spec spot looks only at the start of the list: the game's own lights and
-			// the light sources throwing a character's shadow (see devo_far) - in high spec
-			// beyond the circle, the dozens of live lamps after them are never even read
+			// the light sources throwing a character's shadow (see devo_far)
 			int devoCount = int( u_lights.num_lights );
 			if ( devoLow )
 				devoCount = min( devoCount, int( u_lights.devo_far.x ) );
 			if ( ( int( u_lights.devo_far.z ) & 32 ) != 0 )
 				devoCount = 0;		// (test switch: no light list)
-			if ( devoFullBake )
-				devoCount = min( devoCount, int( u_lights.devo_far.y ) );
 
 			/*
 			High spec, on a map surface: of the lamps in reach, the baked masks let through only
@@ -607,6 +634,7 @@
 					float size = max( length( light.axis.xyz ), light.axis.w );
 					float d = sqrt( sqrLightDist );
 					devoRectShare = ( int( u_lights.devo_far.z ) & 512 ) == 0 ? 1.0 - smoothstep( 3.0 * size, 4.0 * size, d ) : 0.0;	// (test switch 512)
+					devoRectShare *= devoKeep;	// (far off: a point, see devoFar)
 					devoRect = devoRectShare > 0.0;
 				}
 				if ( devoRect ) {
@@ -655,8 +683,8 @@
 				float moverVis = 1.0, nearStrength = 0.0;
 				float slot = floor( light.origin.w / 1000.0 ) - 1.0;
 				bool nearLamp = slot >= 0.0 && slot < u_lights.devo_lamp_shadow_params.x;
-				if ( nearLamp ) {
-					nearStrength = u_lights.devo_lamp_shadow[int( slot ) * 2 + 1].w;
+				if ( nearLamp && !devoFarOnly ) {
+					nearStrength = u_lights.devo_lamp_shadow[int( slot ) * 2 + 1].w * devoKeep;
 					moverVis = mix( 1.0, DevoLampShadow( int( slot ), position, vertexNormal, light.origin.xyz ), nearStrength );
 				}
 
@@ -678,7 +706,7 @@
 				vec3  H  = normalize(L + E);
 				float hsLamp = 1.0;
 				if ( devoHeightOn && devoHeightBudget > 0 && arriving > ( devoLamp ? devoHeightMin : 0.05 ) && ( int( u_lights.devo_far.z ) & 256 ) == 0 ) {
-					hsLamp = DevoHeightShadow( L );
+					hsLamp = mix( 1.0, DevoHeightShadow( L ), devoKeep );
 					devoHeightBudget--;
 				}
 				float NL = clamp(dot(N, L), 0.0, 1.0) * hsLamp;
@@ -698,8 +726,8 @@
 					if ( channel < 0.0 ) {
 						if ( colored )
 							vis = 1.0;		// coloured: drawn live everywhere, even without a mask
-						else if ( !nearLamp )
-							continue;
+						else if ( !nearLamp || devoVertexLamps )
+							continue;		// (on a map model lit live: its light is in the vertex colour)
 						else
 							vis = nearStrength;
 					} else {
@@ -710,14 +738,15 @@
 						continue;
 					vec3 lit = light.color * ( attenuation * NL * vis );
 					devoBlockedLight += lit * ( 1.0 - moverVis );
-					if ( colored ) {
+					// (a map model lit live: nothing of the lamp is baked on it, so all of it too)
+					if ( colored || devoVertexLamps ) {
 						// a coloured lamp isn't in the lightmap: all of its light is drawn here,
 						// inside its baked shadows (the mask) and the shadows of moving things
-						outColor += lit * ( diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) ) * moverVis;
+						outColor += lit * ( diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * devoKeep ) * moverVis;
 						continue;
 					}
-					if ( ( int( u_lights.devo_far.z ) & 1024 ) == 0 )	// (test switch 1024)
-					outColor += lit * CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * moverVis;
+					if ( ( int( u_lights.devo_far.z ) & 1024 ) == 0 && !devoFarOnly )	// (test switch 1024)
+					outColor += lit * CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * ( moverVis * devoKeep );
 					// the baked light turned to the normal map and the height field: only the
 					// difference, so the brightness stays as baked and the relief shows (as in
 					// low spec)
@@ -731,7 +760,7 @@
 					continue;
 				}
 
-				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness);
+				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * devoKeep;
 
 				outColor += light.color * reflectance * attenuation * NL * moverVis;
 				devoBlockedLight += light.color * ( attenuation * NL * ( 1.0 - moverVis ) );
@@ -752,7 +781,7 @@
 			if ( ( int( u_lights.devo_far.z ) & 64 ) == 0 && devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > ( devoBakedDir ? -0.2 : 0.0 ) && ( devoSunVis > 0.0 || devoBakedDir ) )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
-				float blockedVis = ( devoSunVis > 0.0 && !devoFullBake ) ? CalcDevoSunShadow( position, vertexNormal, L, 1.0, false ) : 1.0;
+				float blockedVis = ( devoSunVis > 0.0 && !devoFarOnly ) ? mix( 1.0, CalcDevoSunShadow( position, vertexNormal, L, 1.0, false ), devoKeep ) : 1.0;
 				float NLgeom = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
 				float NLbump = clamp( dot( N, L ), 0.0, 1.0 ) * DevoHeightShadow( L );
 				if ( !devoBakedDir )
@@ -766,14 +795,18 @@
 			if ( ( int( u_lights.devo_far.z ) & 64 ) == 0 && devoAllowed && u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
-				devoSunVis = CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode );
+				// (a map model's baked sun shadow comes from its vertices, far coarser than the
+				// live shadow maps: the maps take over as they are, see CalcDevoSunShadow)
+				// (far off: the baked shadow alone, see devoFar)
+				if ( !devoFarOnly )
+					devoSunVis = mix( devoSunVis, CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode && !devoVertexLamps ), devoKeep );
 				vec3  H  = normalize(L + E);
-				float NL = clamp(dot(N, L), 0.0, 1.0) * DevoHeightShadow( L );
+				float NL = clamp(dot(N, L), 0.0, 1.0) * ( devoFarOnly ? 1.0 : mix( 1.0, DevoHeightShadow( L ), devoKeep ) );
 				float LH = clamp(dot(L, H), 0.0, 1.0);
 				float NH = clamp(dot(N, H), 0.0, 1.0);
 				float VH = clamp(dot(E, H), 0.0, 1.0);
 
-				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness);
+				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * devoKeep;
 
 				outColor += u_lights.devo_sun_color.rgb * reflectance * NL * devoSunVis;
 				// all the sun kept off this spot - by walls as by players - counts: a shadow lies

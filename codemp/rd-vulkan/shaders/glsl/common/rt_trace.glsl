@@ -1,5 +1,5 @@
 // DevoJK ray-traced reflections: a ray through the map's tree of boxes (tr_devo_rt.cpp),
-// and what it sees where it hits - shared by the reflections' pass (ssr_rays.frag) and
+// and what it sees where it hits - shared by the reflections' pass (rtrefl_rays.frag) and
 // glass, which isn't in the depth image the pass works from and so shoots its own rays
 // while it is drawn (gen_frag).
 // Needs, declared before it: rt_nodes, rt_tris, rt_shades (the buffers), rt_light (the

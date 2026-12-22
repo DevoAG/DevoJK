@@ -81,6 +81,8 @@ static cvar_t *r_devoGI_sunStrength;
 static cvar_t *r_devoGI_lowShadows;
 static cvar_t *r_devoGI_sunShadowSize;
 static cvar_t *r_devoGI_sunShadowRange;
+static cvar_t *r_devoGI_liveFade;		// (high spec's far fade into soft light, see devoFar in gen_frag)
+static cvar_t *r_devoGI_liveRange;
 static cvar_t *r_devoGI_sunShadowRangeFar;
 static cvar_t *r_devoGI_sunShadowFar;
 static cvar_t *r_devoGI_lampShadows;
@@ -96,7 +98,7 @@ static cvar_t *r_devoGI_itemShadowRange;
 void R_DevoGI_Register( void )
 {
 	r_devoGI				= ri.Cvar_Get( "r_devoGI",				"1",	CVAR_ARCHIVE | CVAR_LATCH, "Baked global illumination: maps get new lighting on their first load, saved in maps/<name>_HI_GI.DAT / _LO_GI.DAT\n 0: off\n 1: on" );
-	r_devoGI_scale			= ri.Cvar_Get( "r_devoGI_scale",		"12",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI lightmap resolution multiplier (1 to 16, the same for every surface). Higher gives sharper shadows and corners but bakes slower and uses more memory" );
+	r_devoGI_scale			= ri.Cvar_Get( "r_devoGI_scale",		"12",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI lightmap resolution multiplier (1 to 24, the same for every surface). Higher gives sharper shadows and corners but bakes slower and uses more memory" );
 	r_devoGI_rays			= ri.Cvar_Get( "r_devoGI_rays",			"128",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI rays per bounce-light sample (8-1024). More is smoother but bakes slower" );
 	r_devoGI_bounces		= ri.Cvar_Get( "r_devoGI_bounces",		"16",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI light bounces (1-16)" );
 	r_devoGI_aa				= ri.Cvar_Get( "r_devoGI_aa",			"2.0",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI shadow anti-aliasing: width of the area each texel's shadow samples come from, in texels (0.5 = sharp, 2 = smooth, up to 4)" );
@@ -122,6 +124,8 @@ void R_DevoGI_Register( void )
 	r_devoGI_sunShadowSize	= ri.Cvar_Get( "r_devoGI_sunShadowSize",	"2048",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: sun shadow map resolution (1024, 2048 or 4096 - sharper but slower)" );
 	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"1382",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
+	r_devoGI_liveFade		= ri.Cvar_Get( "r_devoGI_liveFade",	"1",	CVAR_ARCHIVE, "DevoGI high spec: far from the player the live light loses its expensive detail - shadows of what moves, relief, normal maps, highlights - and lights map surfaces softly and cheaply (0 = full detail everywhere)" );
+	r_devoGI_liveRange		= ri.Cvar_Get( "r_devoGI_liveRange",	"0",	CVAR_ARCHIVE, "DevoGI high spec: how far from the player the live light keeps its detail, in game units (0 = as far as the sharp live sun shadows, r_devoGI_sunShadowRange; the fade starts at 85% of it)" );
 	r_devoGI_sunShadowFar	= ri.Cvar_Get( "r_devoGI_sunShadowFar",	"0",	CVAR_ARCHIVE, "DevoGI live lighting: distant live sun shadows - a second, coarser live sun shadow map beyond the sharp one\n 0: off - beyond the sharp live shadows around the player (r_devoGI_sunShadowRange) only the baked sun shadows (one sun view less per frame)\n 1: on, live out to r_devoGI_sunShadowRangeFar" );
 	r_devoGI_lampBoost		= ri.Cvar_Get( "r_devoGI_lampBoost",	"1.5",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much brighter than the original map the light sources are (1 = the same, 1.5 = half again, up to 4); their reach grows with it. Needs a rebake" );
 	r_devoGI_guessLights	= ri.Cvar_Get( "r_devoGI_guessLights",	"1",	CVAR_ARCHIVE, "DevoGI in-game bake: the light guesser - 1-2 big, dim filler lights per room where the map came out clearly darker than the original (light entities the old compile removed; never where the sun or sky is seen). 0 = off. Takes effect on the next bake (the external Precompile tool keeps it off unless ticked)" );
@@ -132,7 +136,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_itemShadowRange = ri.Cvar_Get( "r_devoGI_itemShadowRange", "3072", CVAR_ARCHIVE, "DevoGI live lighting: pickup items (weapons, medpacks, ammo, shields) throw shadows from lights up to this far from the camera, further than anything else (game units)" );
 	r_devoGI_liveBounces	= ri.Cvar_Get( "r_devoGI_liveBounces",	"24",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: light bounces of the bounce-only light that live lighting (r_devoGI_live 1) uses (1-32); the full bake keeps r_devoGI_bounces" );
 	r_devoGI_liveSky		= ri.Cvar_Get( "r_devoGI_liveSky",		"6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: sky light in the live layer (r_devoGI_live 1), times r_devoGI_sky: with no sun baked in, the sky all around lights the shade" );
-	r_devoGI_debugSkip		= ri.Cvar_Get( "r_devoGI_debugSkip",	"0",	CVAR_TEMP, "DevoGI test switch: leave out parts of the per-pixel lighting to see what they cost (add up)\n 1: live lights and shadows\n 2: parallax and height shadows\n 4: reflections (cubemaps)\n 8: high spec: everything as beyond the circle\n 16: low spec's baked light direction\n 32: the light list (lamps, sabers)\n 64: the sun\n 128: live light on everything but map surfaces (models, players)\n 256: lamps' height shadows\n 512: glowing rectangles as points\n 1024: lamps' highlights\n 2048: the distance slices of the light lists\n 4096: the mask-channel light lists\n 8192: lamps facing away still worked out\n 16384: every lamp stops right after the mask check\n 32768: every lamp in reach stops before its light is worked out\n 65536: show how many lamps each spot works through (blue 8, green 16, yellow 32, red 64)" );
+	r_devoGI_debugSkip		= ri.Cvar_Get( "r_devoGI_debugSkip",	"0",	CVAR_TEMP, "DevoGI test switch: leave out parts of the per-pixel lighting to see what they cost (add up)\n 1: live lights and shadows\n 2: parallax and height shadows\n 4: reflections (cubemaps)\n 8: high spec: everything as far away (see r_devoGI_liveRange)\n 16: low spec's baked light direction\n 32: the light list (lamps, sabers)\n 64: the sun\n 128: live light on everything but map surfaces (models, players)\n 256: lamps' height shadows\n 512: glowing rectangles as points\n 1024: lamps' highlights\n 2048: the distance slices of the light lists\n 4096: the mask-channel light lists\n 8192: lamps facing away still worked out\n 16384: every lamp stops right after the mask check\n 32768: every lamp in reach stops before its light is worked out\n 65536: show how many lamps each spot works through (blue 8, green 16, yellow 32, red 64)" );
 	r_devoGI_gpu			= ri.Cvar_Get( "r_devoGI_gpu",			"1",	CVAR_ARCHIVE, "DevoGI: trace the bake's rays on the graphics card (much faster, same result; falls back to the CPU when it can't)" );
 	r_devoGI_rebuild		= ri.Cvar_Get( "r_devoGI_rebuild",		"0",	CVAR_TEMP, "Set to 1 to force DevoGI to bake the next map that loads again" );
 	r_devoLights_glow		= ri.Cvar_Get( "r_devoLights_glow",		"4000",	CVAR_ARCHIVE | CVAR_LATCH, "DevoLights: starting strength of glowing light-source textures without q3map_surfacelight (the bake then matches each lamp type to the original map); 0 = they give no light" );
@@ -574,8 +578,16 @@ static std::vector<byte> gi_vertexColors;
 // dgResult::vertexLamps), until R_DevoGI_PatchVertexColors; and whether high spec uses it
 static std::vector<byte> gi_vertexLamps;
 static bool gi_vertexLampsBaked;
+// which lamps and how much sun each map model vertex sees (see dgResult::vertexMask),
+// until R_DevoGI_PatchVertexColors turns it into the vertex mask image; and whether the
+// map models are lit live by it this map (R_DevoGI_VertexMasks)
+static std::vector<byte> gi_vertexMask;
+static bool gi_vertexMasksOn;
 // surfaces that get their own lightmap spot, also applied in R_DevoGI_PatchVertexColors
 static std::vector<dgLightmapMove> gi_lightmapMoves;
+// map models that get a lightmap of their own (see dgModelSurf), likewise
+static std::vector<dgModelSurf> gi_modelSurfs;
+static std::vector<float> gi_modelUV;
 // DevoGI lit this map: its faceted round walls get smooth normals too (R_DevoGI_PatchVertexColors)
 static bool gi_smoothMapNormals;
 
@@ -593,6 +605,7 @@ static int					gi_livePageSize;
 // lamp mask image's last band; and whether that band exists
 static std::vector<byte>	gi_lightDirMap;
 static bool					gi_dirBand;
+
 static int					gi_maskLayers;		// layers in the lamp mask image (four channels each)
 
 // a page set (pages x src x src, ch bytes per pixel) scaled to dst x dst: each pixel the
@@ -700,11 +713,17 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_vertexColors.clear();
 	gi_vertexLamps.clear();
 	gi_vertexLampsBaked = false;
+	gi_vertexMask.clear();
+	gi_vertexMasksOn = false;
+	tr.devoVertexMask = NULL;
 	gi_lightmapMoves.clear();
+	gi_modelSurfs.clear();
+	gi_modelUV.clear();
 	gi_smoothMapNormals = false;
 	gi_liveActive = false;
 	gi_lowShadows = false;
 	gi_lowMasks = false;
+	gi_maskPageSize = 0;
 	gi_live = dgLiveLighting();
 	gi_liveAlpha.clear();
 	gi_lightDirMap.clear();
@@ -833,10 +852,13 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 
 	gi_vertexColors.swap( result.vertexColors );
 	gi_vertexLamps.swap( result.vertexLamps );
+	gi_vertexMask.swap( result.vertexMask );
 	// the bake may have given some surfaces their own lightmap spot on new pages
 	// (see dgLightmapMove): the renderer loads that many pages, and the surfaces
 	// are moved before it builds them (R_DevoGI_PatchVertexColors)
 	gi_lightmapMoves.swap( result.lightmapMoves );
+	gi_modelSurfs.swap( result.modelSurfs );
+	gi_modelUV.swap( result.modelUV );
 	*outNumPages = DG_NumPages( result );
 	gi_smoothMapNormals = true;
 
@@ -854,20 +876,32 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		ri.Printf( PRINT_ALL, "DevoGI: real-time lighting needs r_normalMapping 1, r_specularMapping 1 and r_dlightMethod 1; using the full bake\n" );
 	if ( r_devoGI_live->integer && gpuLights && result.live.relit && bs > 0
 		&& result.live.bounce.size() == (size_t)numPages * bs * bs * 4 ) {
-		const size_t pixels = (size_t)numPages * bs * bs;
+		// A bake with the bounce maps at the full lightmaps' size too (bounceFull) gives the
+		// GPU those: the baked part is as sharp as the full bake. The lamp masks and light
+		// directions stay at half size (gi_maskPageSize; the shader reads them by the same
+		// texture coordinates, see R_DevoGI_LampMaskScale).
+		const int fs = result.live.bounceFullSize;
+		const bool full = fs > bs && fs == result.pageSize
+			&& result.live.bounceFull.size() == (size_t)numPages * fs * fs * 4;
+		const int ls = full ? fs : bs;
+		const byte *src = full ? result.live.bounceFull.data() : result.live.bounce.data();
+		const size_t pixels = (size_t)numPages * ls * ls;
 		byte *out = (byte *)Z_Malloc( (int)( pixels * 3 ), TAG_BSP, qfalse );
 		gi_liveAlpha.resize( pixels );
 		for ( size_t i = 0; i < pixels; i++ ) {
-			out[i * 3 + 0] = result.live.bounce[i * 4 + 0];
-			out[i * 3 + 1] = result.live.bounce[i * 4 + 1];
-			out[i * 3 + 2] = result.live.bounce[i * 4 + 2];
-			gi_liveAlpha[i] = result.live.bounce[i * 4 + 3];
+			out[i * 3 + 0] = src[i * 4 + 0];
+			out[i * 3 + 1] = src[i * 4 + 1];
+			out[i * 3 + 2] = src[i * 4 + 2];
+			gi_liveAlpha[i] = src[i * 4 + 3];
 		}
+		result.live.bounceFull.clear();
+		result.live.bounceFull.shrink_to_fit();
 		gi_maskLayers = result.live.MaskLayers();
 		result.live.bounce.clear();
 		result.live.bounce.shrink_to_fit();
 		gi_live = std::move( result.live );
-		gi_livePageSize = bs;
+		gi_livePageSize = ls;
+		gi_maskPageSize = bs;
 		gi_liveActive = true;
 
 		/*
@@ -911,9 +945,9 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 				}
 			}
 		}
-		ri.Printf( PRINT_ALL, "DevoGI: real-time lighting: %d lamps%s live, bounce light baked (%dx%d)\n",
-			(int)gi_live.fixtures.size(), gi_live.hasSun ? " and the sun" : "", bs, bs );
-		*outPageSize = bs;
+		ri.Printf( PRINT_ALL, "DevoGI: real-time lighting: %d lamps%s live, bounce light baked (%dx%d, lamp masks %dx%d)\n",
+			(int)gi_live.fixtures.size(), gi_live.hasSun ? " and the sun" : "", ls, ls, bs, bs );
+		*outPageSize = ls;
 		return out;
 	}
 	if ( r_devoGI_live->integer && gpuLights )
@@ -1020,7 +1054,7 @@ qboolean R_DevoGI_OwnShadows( void )
 // how many lightmap pixels one lamp mask pixel covers per side (low spec: 2)
 int R_DevoGI_LampMaskScale( int lightmapSize )
 {
-	return ( gi_lowShadows && gi_maskPageSize > 0 && lightmapSize > gi_maskPageSize ) ? lightmapSize / gi_maskPageSize : 1;
+	return ( ( gi_lowShadows || gi_liveActive ) && gi_maskPageSize > 0 && lightmapSize > gi_maskPageSize ) ? lightmapSize / gi_maskPageSize : 1;
 }
 
 /*
@@ -1110,6 +1144,38 @@ static bool R_DevoGI_ProbeCube( const vec3_t point, bool withDirect, float cube[
 			cube[a][k] /= wsum;
 	*sunVis = sun / wsum;
 	return true;
+}
+
+/*
+DevoJK round, lit smoke: the light arriving at a point, as seen from each of 'count'
+directions (the corners of a smoke puff turned out from its middle, see RB_DevoSmokeLight).
+In the shader's colour units: 1 lights a texture with its own colour. From the light probes
+(the baked light, bounce included, from six sides), with the live sun on top where it is
+drawn live (the probes then hold only the bounce light); false without probes.
+*/
+qboolean R_DevoGI_LightFromDirs( const vec3_t point, const vec3_t *dirs, int count, vec3_t *out )
+{
+	const bool withDirect = !gi_liveActive && gi_live.probesDirect.size() == gi_live.probes.size();
+	float cube[6][3], sunVis = 1.0f;
+	if ( !R_DevoGI_ProbeCube( point, withDirect, cube, &sunVis ) )
+		return qfalse;
+	const float shift = R_DevoGI_Shift() / 255.0f;	// lightmap units -> shader colour
+	const bool liveSun = gi_liveActive && gi_live.hasSun;
+	const float sunStrength = Com_Clamp( 0.0f, 2.0f, r_devoGI_sunStrength->value );
+	for ( int d = 0; d < count; d++ ) {
+		const float *n = dirs[d];
+		for ( int k = 0; k < 3; k++ ) {
+			out[d][k] = ( n[0] * n[0] * cube[n[0] > 0 ? 0 : 1][k]
+						+ n[1] * n[1] * cube[n[1] > 0 ? 2 : 3][k]
+						+ n[2] * n[2] * cube[n[2] > 0 ? 4 : 5][k] ) * shift;
+		}
+		if ( liveSun ) {
+			// (wrapped: smoke lets light through, so the side turned away still gets some)
+			const float wrap = Com_Clamp( 0.0f, 1.0f, DotProduct( n, gi_live.sunDir ) * 0.6f + 0.4f );
+			VectorMA( out[d], wrap * sunVis * sunStrength * shift, gi_live.sunRgb, out[d] );
+		}
+	}
+	return qtrue;
 }
 
 qboolean R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis )
@@ -1371,6 +1437,12 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		}
 		movers.push_back( m );
 	}
+	/*
+	The map's own models never pick a lamp: only players, items and movers do. A lamp that
+	already throws their shadows draws the map models near it too, so those cast and take
+	its live shadows (see R_DevoGI_AddLampViewMapModels) - but a row of crates alone never
+	makes one more lamp live.
+	*/
 	// (with nothing moving there is nothing to pick, but the lights picked before still
 	// fade out below)
 
@@ -1676,7 +1748,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 // top, layer 1 below (see R_LoadLightmaps).
 const byte *R_DevoGI_LampMask( int page, int size, int layer )
 {
-	const bool liveMasks = gi_liveActive && gi_live.lampsBaked && size == gi_livePageSize;
+	const bool liveMasks = gi_liveActive && gi_live.lampsBaked && size == gi_maskPageSize;
 	const bool lowMasks = gi_lowShadows && size == gi_maskPageSize;
 	if ( !( liveMasks || lowMasks ) || gi_live.lampMask.empty() || page < 0 || size <= 0
 		|| layer < 0 || layer >= gi_maskLayers )
@@ -1710,7 +1782,7 @@ int R_DevoGI_MaskBands( void )
 
 const byte *R_DevoGI_LightDirMap( int page, int size )
 {
-	const int want = gi_lowShadows ? gi_maskPageSize : gi_livePageSize;
+	const int want = gi_maskPageSize;
 	if ( !gi_dirBand || size != want || page < 0
 		|| (size_t)( page + 1 ) * size * size * 4 > gi_lightDirMap.size() )
 		return NULL;
@@ -1724,6 +1796,7 @@ length, not from one point in its middle - and a fire gets a soft core: it reach
 further, while right at the flame it stays about as bright (see the fires in
 DG_ExtractLights, DEVOGI_FIRE_CORE).
 */
+static const dgFixtureAnim *R_DevoGI_FixtureAnim( const dgFixture &fx );
 static void R_DevoGI_LightShape( const dgFixture &fx, vkUniformLightEntry_t &e )
 {
 	Vector4Set( e.axis, 0.0f, 0.0f, 0.0f, 0.0f );
@@ -1735,6 +1808,35 @@ static void R_DevoGI_LightShape( const dgFixture &fx, vkUniformLightEntry_t &e )
 	}
 	if ( fx.shader == -2 )
 		e.normal[3] += DG_FIRE_CORE * DG_FIRE_CORE;
+
+	// A light entity's shape (see dgFixtureShape), for the shader's CalcDevoLampAttenuation:
+	//   spotlight: axis = its direction, axis.w = minus its cone's radius per unit
+	//              (a glowing rectangle has axis.w > 0, so the two never mix up)
+	//   linear:    normal.w = -1 (it fades in a straight line to its reach)
+	const size_t f = (size_t)( &fx - gi_live.fixtures.data() );
+	if ( f < gi_live.fixtures.size() && gi_live.fixtureShapes.size() == gi_live.fixtures.size() ) {
+		const dgFixtureShape &shape = gi_live.fixtureShapes[f];
+		if ( shape.spotRadiusByDist > 0.0f ) {
+			e.axis[0] = shape.spotDir[0];
+			e.axis[1] = shape.spotDir[1];
+			e.axis[2] = shape.spotDir[2];
+			e.axis[3] = -shape.spotRadiusByDist;
+		}
+		if ( shape.linear )
+			e.normal[3] = -1.0f;
+	}
+	if ( const dgFixtureAnim *anim = R_DevoGI_FixtureAnim( fx ) )
+		e.normal[3] += anim->core2;
+}
+
+// a lamp that blinks or changes with its shader (a console's lights), NULL for all others:
+// none of its light is in the lightmap, so it is drawn live in full (see dgFixtureAnim)
+static const dgFixtureAnim *R_DevoGI_FixtureAnim( const dgFixture &fx )
+{
+	const size_t f = (size_t)( &fx - gi_live.fixtures.data() );
+	if ( !gi_liveActive || f >= gi_live.fixtures.size() || gi_live.fixtureAnims.size() != gi_live.fixtures.size() )
+		return NULL;
+	return gi_live.fixtureAnims[f].live ? &gi_live.fixtureAnims[f] : NULL;
 }
 
 void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
@@ -1749,6 +1851,19 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	u->devo_far[0] = (float)u->num_lights;
 	u->devo_far[1] = (float)u->num_lights;	// (the game's own lights: all there is so far)
 	u->devo_far[2] = (float)r_devoGI_debugSkip->integer;	// (test switch, see r_devoGI_debugSkip)
+	// how far the live light keeps its detail before it has faded into its soft, cheap
+	// version (see devoFar in gen_frag): as far as the sharp live sun shadows by default,
+	// so both end together; 0 = no fade (low spec, fullrender, or switched off)
+	u->devo_far[3] = 0.0f;
+	if ( gi_liveActive && !gi_lowShadows && r_devoGI_liveFade->integer && !R_DevoFullRender_Active() ) {
+		float reach = r_devoGI_liveRange->value;
+		if ( reach <= 0.0f ) {
+			reach = Com_Clamp( 256.0f, 2048.0f, r_devoGI_sunShadowRange->value );
+			if ( r_devoGI_sunShadowFar->integer )
+				reach = Com_Clamp( reach * 2.0f, 8192.0f, r_devoGI_sunShadowRangeFar->value );
+		}
+		u->devo_far[3] = Q_max( 128.0f, reach );
+	}
 	if ( !( gi_liveActive || gi_lowShadows ) || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
 		return;
 	// the sun's own view only needs depth: no lighting there, and above all the shaders
@@ -1953,7 +2068,9 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		edge of the ranking - big lava lamps, ranked from their far-off middle - dropped in
 		and out as the player walked: a patch of red light came and went.
 		*/
-		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
+		if ( gi_live.lampsBaked && R_DevoGI_FixtureAnim( fx ) )
+			score *= 30.0f;	// (a console's blinking lights are small: ahead, but never all of the list)
+		else if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
 			score *= 1e8f;	// (a factor, not a sum: their own order stays)
 		// a lamp throwing the shadows of what moves this frame is always in the list: its
 		// shadow is drawn only through its entry here (players' and items' shadows vanished
@@ -2069,12 +2186,17 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		const float fade = cubeView ? 1.0f : gi_lightFade[c.second] * gi_lightFade[c.second] * ( 3.0f - 2.0f * gi_lightFade[c.second] );
 		if ( fade <= 0.0f )
 			continue;	// joins the list this frame: starts dark
+		// one that blinks: as bright as its shader draws it this moment
+		const dgFixtureAnim *anim = R_DevoGI_FixtureAnim( fx );
+		const float level = anim && !cubeView ? DG_AnimLevel( *anim, refdef->floatTime ) : 1.0f;
+		if ( level <= 0.0f || ( anim && fx.maskChannel < 0 ) )
+			continue;	// (without a mask its light would go through walls)
 		vkUniformLightEntry_t &e = u->light[u->num_lights++];
 		VectorCopy( fx.origin, e.origin );
 		const bool area = fx.halfU > 0 || fx.halfV > 0;
 		e.origin[3] = area ? 1.0f : 2.0f;	// light type: 1 = glowing surface, 2 = shines everywhere
 		// a coloured lamp (types 4 and 5): high spec draws it live in full, it isn't baked
-		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
+		if ( gi_live.lampsBaked && ( DG_FixtureColored( fx ) || anim ) )
 			e.origin[3] += 3.0f;
 		// lamp tiers: its channel in the baked lamp shadow masks, as type + 10 * ( channel + 1 )
 		if ( gi_live.lampsBaked && fx.maskChannel >= 0 && fx.maskChannel < R_DevoGI_MaskLayers() * 4 )
@@ -2085,7 +2207,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			e.origin[3] += 1000.0f * ( slot + 1 );
 			u->devo_far[0] = (float)u->num_lights;	// (they come first: all of them so far)
 		}
-		VectorScale( fx.rgb, shift * fade, e.color );
+		VectorScale( fx.rgb, shift * fade * level, e.color );
 		e.radius = fx.reach;
 		VectorCopy( fx.normal, e.normal );
 		// a glowing rectangle seen from close by: its light spreads over its area, like
@@ -2109,6 +2231,12 @@ void R_DevoGI_PatchVertexColors( byte *fileBase, const dheader_t *header )
 {
 	// surfaces that shared a lightmap spot with another one, or get more detail, move
 	DG_ApplyLightmapMoves( fileBase, gi_lightmapMoves );
+	// map models get their own lightmaps
+	DG_ApplyModelLayout( fileBase, gi_modelSurfs, gi_modelUV );
+	gi_modelSurfs.clear();
+	gi_modelSurfs.shrink_to_fit();
+	gi_modelUV.clear();
+	gi_modelUV.shrink_to_fit();
 	// round walls made of flat faces shade smoothly, as in the bake
 	if ( gi_smoothMapNormals )
 		DG_SmoothMapNormals( fileBase );
@@ -2184,9 +2312,44 @@ void R_DevoGI_PatchVertexColors( byte *fileBase, const dheader_t *header )
 		if ( relit )
 			ri.Printf( PRINT_DEVELOPER, "DevoGI: %d map model vertices take their light without the sun from %s\n", relit, withLamps ? "the bake" : "the probes" );
 		gi_vertexLampsBaked = withLamps;
+
+		/*
+		Map models lit live (see dgResult::vertexMask): their vertex colour is bounce light
+		only, and the sun and the lamps are drawn on them live. Each vertex's lamp masks go
+		into an image of their own, one pixel per draw vertex - DEVO_VMASK_WIDTH to a row,
+		the four layers one below the other. The vertex shader reads its own vertex's pixel
+		(the vertex's number rides along in its light direction, see ParseTriSurf) and the
+		masks blend across each triangle.
+		*/
+		if ( withLamps && gi_vertexMask.size() == (size_t)numVerts * DG_VERTEX_MASK_BYTES ) {
+			const int rows = ( numVerts + DEVO_VMASK_WIDTH - 1 ) / DEVO_VMASK_WIDTH;
+			const size_t layerPixels = (size_t)DEVO_VMASK_WIDTH * rows;
+			byte *pic = (byte *)Z_Malloc( (int)( layerPixels * 4 * 4 ), TAG_TEMP_WORKSPACE, qtrue );
+			for ( int v = 0; v < numVerts; v++ ) {
+				for ( int layer = 0; layer < 4; layer++ )
+					Com_Memcpy( pic + ( layerPixels * layer + v ) * 4, &gi_vertexMask[(size_t)v * DG_VERTEX_MASK_BYTES + layer * 4], 4 );
+			}
+			tr.devoVertexMask = R_CreateImage( "*devovertexmask", pic, DEVO_VMASK_WIDTH, rows * 4,
+				IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_NOSCALE | IMGFLAG_CLAMPTOEDGE, 0, 0 );
+			Z_Free( pic );
+			gi_vertexMasksOn = tr.devoVertexMask != NULL;
+			if ( gi_vertexMasksOn )
+				ri.Printf( PRINT_ALL, "DevoGI: map models lit live: the sun and the lamps with their shadows, bounce light baked\n" );
+		}
 	}
 	gi_vertexLamps.clear();
 	gi_vertexLamps.shrink_to_fit();
+	gi_vertexMask.clear();
+	gi_vertexMask.shrink_to_fit();
+}
+
+/*
+Whether map models are lit live this map (see R_DevoGI_PatchVertexColors): the loader
+then numbers their vertices for the vertex mask image.
+*/
+qboolean R_DevoGI_VertexMasks( void )
+{
+	return gi_vertexMasksOn ? qtrue : qfalse;
 }
 
 /*

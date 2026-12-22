@@ -6,7 +6,7 @@ Screen-space reflections only know what is on the screen, and stop at its edges.
 rays are shot against the map itself, so a reflection is found wherever the reflected
 thing is - on the screen or not.
 
-The rays are followed on the GPU, in the reflections' trace pass (ssr_rays.frag, when
+The rays are followed on the GPU, in the reflections' trace pass (rtrefl_rays.frag, when
 r_devoRT is on). They need the map's triangles in a form
 they can search quickly: a tree of boxes (a bounding volume hierarchy). Each box holds
 two smaller boxes, down to boxes of a few triangles each; a ray only looks inside the
@@ -34,6 +34,7 @@ This file is part of DevoJK by Devoted, licensed under GPLv2.
 #include <algorithm>
 
 cvar_t	*r_devoRT;
+cvar_t	*r_devoSoftSprites;	// (soft sprites, see RB_DevoSoftDepth: they live with the depth work here)
 cvar_t	*r_devoRTView;
 cvar_t	*r_devoRTQuality;
 
@@ -641,7 +642,7 @@ void vk_devo_rt_destroy( void )
 vk_devo_rt_ready
 
 Whether the rays can be followed this frame; puts this map's tree on the GPU the first
-time. Outside any render pass (from vk_ssr_capture).
+time. Outside any render pass (from vk_rtrefl_capture).
 =============
 */
 qboolean vk_devo_rt_ready( void )
@@ -849,7 +850,7 @@ static qboolean R_DevoRT_IsModel( const trRefEntity_t *ent )
 vk_devo_rt_models
 
 This frame's players and NPCs, nearest first, into this frame's slice; gives the set and
-the slice's offset. Outside any render pass (from vk_ssr_capture).
+the slice's offset. Outside any render pass (from vk_rtrefl_capture).
 =============
 */
 VkDescriptorSet vk_devo_rt_models( uint32_t *offset )
@@ -920,7 +921,7 @@ Glass
 Glass isn't in the depth image the reflections' pass works from, so it shoots its own
 ray while it is drawn (gen_frag, the glass part). It reads the same tree, triangles and
 light atlas, plus the shrunk picture of the last frame, through one set of its own: set
-13 of the main pipeline layout (VK_DESC_DEVO_SSR_PICTURE). Until the rays are ready -
+13 of the main pipeline layout (VK_DESC_DEVO_RTREFL_PICTURE). Until the rays are ready -
 or with them off - that set holds stand-ins and glass shows the cubemap.
 =============
 */
@@ -1071,15 +1072,15 @@ VkDescriptorSet vk_devo_rt_glass_set( void )
 		rtGlass.loads = 0;
 		rtGlass.stale = qfalse;
 	}
-	if ( !vk.ssrActive || !vk.ssr.color_image_view || !rtGpu.set || rtGpu.world != tr.world || rtGpu.loads != rtData.loads )
+	if ( !vk.rtreflActive || !vk.rtrefl.color_image_view || !rtGpu.set || rtGpu.world != tr.world || rtGpu.loads != rtData.loads )
 		return rtGlass.dummy;
 	const VkImageView light = rtData.light ? rtData.light->view : tr.whiteImage->view;
-	if ( rtGlass.loads != rtGpu.loads || rtGlass.picture != vk.ssr.color_image_view || rtGlass.light != light ) {
+	if ( rtGlass.loads != rtGpu.loads || rtGlass.picture != vk.rtrefl.color_image_view || rtGlass.light != light ) {
 		// (frames on their way may still read the set: once per map, so waiting costs nothing)
 		qvkDeviceWaitIdle( vk.device );
-		vk_devo_rt_glass_write( rtGlass.set, rtGpu.info, light, vk.ssr.color_image_view );
+		vk_devo_rt_glass_write( rtGlass.set, rtGpu.info, light, vk.rtrefl.color_image_view );
 		rtGlass.loads = rtGpu.loads;
-		rtGlass.picture = vk.ssr.color_image_view;
+		rtGlass.picture = vk.rtrefl.color_image_view;
 		rtGlass.light = light;
 	}
 	return rtGlass.set;

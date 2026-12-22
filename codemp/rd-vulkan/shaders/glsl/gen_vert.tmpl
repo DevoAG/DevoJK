@@ -49,6 +49,22 @@ layout(set = VK_DESC_UNIFORM, binding = VK_DESC_UNIFORM_MAIN_BINDING) uniform UB
 	layout(location = 14) out vec4 var_Tangent;
 #endif
 
+#if defined(PER_PIXEL_LIGHTING) && defined(USE_LIGHT_VERTEX)
+	// DevoGI high spec: a map model's lamp masks, per vertex (four layers of four channels,
+	// as the lightmaps' masks; channel 3: how much of the sun it sees), blended across the
+	// triangle for the fragment shader. var_LightDir.w says whether there are any.
+	layout(location = 7) out vec4 var_DevoVMask0;
+	layout(location = 8) out vec4 var_DevoVMask1;
+	layout(location = 9) out vec4 var_DevoVMask2;
+	layout(location = 15) out vec4 var_DevoVMask3;
+	#if !defined(USE_VBO_GHOUL2) && !defined(USE_VBO_MDV)
+		// one pixel per draw vertex, DEVO_VMASK_WIDTH to a row, the four layers one below
+		// the other (see R_DevoGI_PatchVertexColors); anything else bound: no masks
+		layout(set = VK_DESC_DEVO_MASK, binding = 0) uniform sampler2D devo_vertex_mask;
+		#define DEVO_VMASK_WIDTH 1024
+	#endif
+#endif
+
 #if defined(USE_VBO_GHOUL2)
 	layout(set = 0, binding = 4) uniform Bones {
 		vkUniformBones_t u_bones;
@@ -329,5 +345,25 @@ void main() {
 	var_Normal		= vec4(normal, 0.0);
 	var_ViewDir		= vec4(viewDir, 0.0);
 	var_Tangent		= vec4(tangent, in_tangent.w);
+
+	#if defined(USE_LIGHT_VERTEX)
+		var_DevoVMask0 = var_DevoVMask1 = var_DevoVMask2 = var_DevoVMask3 = vec4( 1.0 );
+		#if !defined(USE_VBO_GHOUL2) && !defined(USE_VBO_MDV)
+		{
+			// the vertex's number rides in its light direction, counted from 1 (see ParseTriSurf)
+			ivec2 size = textureSize( devo_vertex_mask, 0 );
+			int rows = size.y / 4;
+			int id = int( in_lightdir.w + 0.5 ) - 1;
+			if ( id >= 0 && size.x == DEVO_VMASK_WIDTH && rows > 0 && id < size.x * rows ) {
+				ivec2 at = ivec2( id % size.x, id / size.x );
+				var_DevoVMask0 = texelFetch( devo_vertex_mask, at, 0 );
+				var_DevoVMask1 = texelFetch( devo_vertex_mask, at + ivec2( 0, rows ), 0 );
+				var_DevoVMask2 = texelFetch( devo_vertex_mask, at + ivec2( 0, rows * 2 ), 0 );
+				var_DevoVMask3 = texelFetch( devo_vertex_mask, at + ivec2( 0, rows * 3 ), 0 );
+				var_LightDir.w = 1.0;
+			}
+		}
+		#endif
+	#endif
 #endif
 }

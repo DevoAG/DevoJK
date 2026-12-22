@@ -109,6 +109,25 @@ bool CParticle::Cull(void)
 }
 
 //----------------------------
+// DevoJK: tells the renderer how fast the sprite moves, measured from where it was drawn the
+// time before: that counts gravity, wind, bounces and the thing it is bolted to alike
+//----------------------------
+void CParticle::TellMotion( void )
+{
+	const int dt = theFxHelper.mTime - mLastDrawnTime;
+
+	mRefEnt.frame = 0;
+	if ( mLastDrawnTime > 0 && dt > 0 && dt < 250 )
+	{
+		VectorSubtract( mOrigin1, mLastDrawn, mRefEnt.oldorigin );
+		VectorScale( mRefEnt.oldorigin, 1000.0f / dt, mRefEnt.oldorigin );
+		mRefEnt.frame = REF_FX_MOTION;
+	}
+	VectorCopy( mOrigin1, mLastDrawn );
+	mLastDrawnTime = theFxHelper.mTime;
+}
+
+//----------------------------
 void CParticle::Draw(void)
 {
 	if ( mFlags & FX_DEPTH_HACK )
@@ -133,6 +152,7 @@ void CParticle::Draw(void)
 	{
 		// Add our refEntity to the scene
 		VectorCopy( mOrigin1, mRefEnt.origin );
+		TellMotion();
 
 		theFxHelper.AddFxToScene(&mRefEnt);
 	}
@@ -653,6 +673,7 @@ void COrientedParticle::Draw(void)
 		VectorCopy( mNormal, mRefEnt.axis[0] );
 		MakeNormalVectors( mRefEnt.axis[0], mRefEnt.axis[1], mRefEnt.axis[2] );
 	}
+	TellMotion();
 
 	theFxHelper.AddFxToScene( &mRefEnt );
 	drawnFx++;

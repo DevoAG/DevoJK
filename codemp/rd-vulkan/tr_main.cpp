@@ -1681,6 +1681,10 @@ static void R_GenerateDrawSurfs( viewParms_t *viewParms, trRefdef_t *refdef )
 
 		R_AddPolygonSurfaces( refdef );
 	}
+	// (the map's own models are the exception: a near lamp throws their shadows live in
+	// high spec, see R_DevoGI_AddLampViewMapModels; a view for pickup items only skips them)
+	else if ( DEVO_LAMP_VIEW( *viewParms ) && !viewParms->devoItemsOnly && !R_DevoGI_LowShadows() && !( refdef->rdflags & RDF_NOWORLDMODEL ) )
+		R_DevoGI_AddLampViewMapModels();
 
 	// set the projection matrix with the minimum zfar
 	// now that we have the world bounded

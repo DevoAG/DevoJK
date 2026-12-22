@@ -314,6 +314,11 @@ protected:
 	void		UpdateAlpha();
 	void		UpdateRotation();
 
+	// DevoJK: where it was drawn last, for its speed (motion blur, see TellMotion)
+	vec3_t		mLastDrawn;
+	int			mLastDrawnTime;
+	void		TellMotion( void );
+
 
 public:
 
@@ -328,6 +333,7 @@ public:
 	inline CParticle(void)
 	{
 		mRefEnt.reType = RT_SPRITE; mEntNum = -1; mModelNum = -1; mBoltNum = -1;
+		VectorClear( mLastDrawn ); mLastDrawnTime = 0;
 	}
 
 	virtual void Init();

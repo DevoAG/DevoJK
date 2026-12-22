@@ -1,6 +1,6 @@
 // DevoJK reflections: a spot of the picture, seen from the eye, worked out from the depth
-// alone - for the rays (ssr_rays.frag).
-// Needs depth_texture and push (vkSSR_t) declared before it.
+// alone - for the rays (rtrefl_rays.frag).
+// Needs depth_texture and push (vkRTRefl_t) declared before it.
 
 // where a full-size depth pixel lies, seen from the eye
 vec3 eye_position( ivec2 texel, float d, vec2 size )

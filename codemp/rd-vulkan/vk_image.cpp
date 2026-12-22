@@ -1282,12 +1282,6 @@ static void allocate_and_bind_image_memory( VkImage image ) {
 
 	qvkGetImageMemoryRequirements(vk.device, image, &memory_requirements);
 
-	// allow up to double the chunk size, if required
-	if ( memory_requirements.size > (vk.image_chunk_size * 2) ) {
-		Com_Error(ERR_DROP, "Vulkan: could not allocate memory, image is too large (%ikbytes).",
-			(int)(memory_requirements.size / 1024));
-	}
-
 	chunk = VK_NULL_HANDLE;
 
 	// Try to find an existing chunk of sufficient capacity.
@@ -1319,7 +1313,8 @@ static void allocate_and_bind_image_memory( VkImage image ) {
 		if ( memory_requirements.size <= vk.image_chunk_size )
 			size = vk.image_chunk_size;
 		else {
-			size = (vk.image_chunk_size * 2);
+			// an image bigger than that (the lamp masks of a fine DevoGI bake) gets a chunk of its own
+			size = MAX( (VkDeviceSize)vk.image_chunk_size * 2, memory_requirements.size );
 
 			ri.Printf(PRINT_DEVELOPER, "Vulkan: create new large memory chunk for image with size (%ikbytes)\n", 
 				(int)(memory_requirements.size / 1024));

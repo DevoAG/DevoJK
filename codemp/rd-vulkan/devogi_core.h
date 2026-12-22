@@ -142,17 +142,59 @@ struct dgFixture {
 };
 
 /*
+A light entity's shape, one per fixture (kept apart from dgFixture so bake files made
+before it still load): a spotlight shines only inside its cone, which at a distance t
+along spotDir is spotRadiusByDist * t wide and fades over its last 32 units; a linear
+light fades as max( 0, 1 - distance / reach ) instead of 1 / distance^2.
+*/
+struct dgFixtureShape {
+	float	spotDir[3];
+	float	spotRadiusByDist;	// 0: not a spotlight
+	int32_t	linear;
+};
+
+/*
+A lamp that changes over time: the blinking lights and running pictures of a console
+(rgbGen wave, animMap). None of its own light is in the live layer; the renderer draws
+all of it, dgFixture::rgb (its average) times DG_AnimLevel of the moment, in step with
+the shader. Its bounce light is baked at the average. One per fixture, or none at all.
+*/
+#define DG_ANIM_FRAMES	32
+enum { DG_ANIM_STEADY = 0, DG_ANIM_SIN, DG_ANIM_SQUARE, DG_ANIM_TRIANGLE, DG_ANIM_SAWTOOTH, DG_ANIM_INVERSE_SAWTOOTH };
+struct dgFixtureAnim {
+	int32_t	live;				// 0: an ordinary lamp, the rest means nothing
+	int32_t	func;				// DG_ANIM_*, the rgbGen wave
+	float	base, amplitude, phase, frequency;
+	float	mean;				// the wave's average, 0..1
+	float	core2;				// the light eases off near it (squared, game units)
+	float	speed;				// animMap: pictures per second
+	int32_t	numFrames;			// 0: one picture only
+	float	frame[DG_ANIM_FRAMES];	// each picture's light, 1 = their average
+};
+
+// how bright such a lamp is at a shader time (seconds), 1 = its average
+float	DG_AnimLevel( const dgFixtureAnim &a, float time );
+
+/*
 Everything a renderer needs to light a map live instead of using the full bake:
 direct light comes from the fixtures and the sun, bounce light from these
 lightmaps (surfaces) and probes (models and players).
 */
 struct dgLiveLighting {
+	std::vector<dgFixtureShape>	fixtureShapes;	// one per fixture, or empty (an older bake)
+	std::vector<dgFixtureAnim>	fixtureAnims;	// one per fixture, or empty (no lamp changes over time)
 	bool					relit = false;		// false: the map couldn't be relit, use the full bake
 	// bounce light only, RGBA: RGB linear in lightmap units (same layout as the
 	// lightmaps, at bouncePageSize pixels per page - bounce light is smooth), and
 	// A = how much of the sun each spot sees (0..255), the sun's baked shadow
 	int						bouncePageSize = 0;
 	std::vector<uint8_t>	bounce;
+	// the same at the full lightmaps' size (pageSize), for the GPU: the baked part of high
+	// spec - bounce, the lamps' baked light, contact shadows, the sun's baked shadow - as
+	// sharp as the full bake. 'bounce' above stays half size for everything else (the lamp
+	// masks and light directions share its layout). Empty in older bakes.
+	int						bounceFullSize = 0;
+	std::vector<uint8_t>	bounceFull;
 	// a grid of light probes: bounce light arriving from 6 directions (an "ambient cube":
 	// +X -X +Y -Y +Z -Z, RGB each, half floats). For a normal n the light is
 	//   n.x^2 * cube[n.x > 0 ? +X : -X] + n.y^2 * cube[..Y] + n.z^2 * cube[..Z]
@@ -216,17 +258,47 @@ struct dgLightmapMove {
 	int32_t	scale;			// 1, 2 or 4: more pixels for the same surface
 };
 
+/*
+Map models with lightmaps of their own. The original compiler lights the models a
+mapper places (misc_model, merged into the map as triangle soups) by vertex only: a
+light value at each corner, so a low-poly pillar gets a handful of them over its
+whole height. DevoGI gives each such model surface a lightmap: every connected piece
+of it (one model copy, or one UV island of it) keeps its own texture UVs, stretched to
+its real size in the world and placed on a spot of its own on new pages, after the
+BSP's pages and any moved surfaces' pages. Pieces with no usable UVs are projected
+flat along their main direction. Only surfaces that can take a lightmap qualify:
+triangle soups without one whose shader has no script or a $lightmap stage (not sky,
+nodraw, see-through or glowing effect shaders). A piece whose UVs cover the same spot
+twice (folded or mirrored parts) is laid out flat along the axis that overlaps least:
+one lightmap pixel can't hold the light of two places. A renderer applies the layout
+to the loaded BSP before it reads the surfaces (DG_ApplyModelLayout).
+*/
+struct dgModelSurf {
+	int32_t	surf;			// BSP surface number
+	int32_t	page;			// its lightmap page
+};
+
 // a fire's soft core (game units): its light eases off near the flame and reaches much
 // further at the same brightness right by it (see the fires in DG_ExtractLights)
 #define DG_FIRE_CORE	128.0f
+
+// bytes of dgResult::vertexMask per draw vertex: up to 16 channels, as the lamp masks
+#define DG_VERTEX_MASK_BYTES	16
 
 struct dgResult {
 	int						pageSize = 128;		// pixels per side of each lightmap page
 	std::vector<uint8_t>	lightmaps;			// all pages, RGB: the BSP's pages, then any new ones
 	std::vector<uint8_t>	vertexColors;		// RGBA per BSP draw vertex (may be empty)
 	std::vector<uint8_t>	vertexLamps;		// RGB per BSP draw vertex of vertex-lit map models: their light
-												// without the sun (light sources and bounce), for high spec (may be empty)
+												// without the sun (light sources and bounce), for high spec (may be empty);
+												// for map models (triangle soups) only bounce light and the lights that
+												// aren't live lamps: high spec draws the sun and the lamps on them live
+	std::vector<uint8_t>	vertexMask;			// per BSP draw vertex, DG_VERTEX_MASK_BYTES: which lamps a map model's
+												// vertex sees - the live layer's lamp masks (4 RGBA layers, channel c in
+												// byte c), and in byte 3 how much of the sun it sees (may be empty)
 	std::vector<dgLightmapMove>	lightmapMoves;	// surfaces moved onto the new pages
+	std::vector<dgModelSurf>	modelSurfs;		// map models given a lightmap of their own
+	std::vector<float>			modelUV;		// ...their lightmap coordinates, 2 per vertex, surface by surface
 	dgLiveLighting			live;				// the same lighting split for real-time use
 	std::vector<uint8_t>	materials;			// what it was made from (see DG_MaterialsChanged)
 };
@@ -235,6 +307,8 @@ struct dgResult {
 int			DG_NumPages( const dgResult &result );
 // moves surfaces to their own lightmap spots (see dgLightmapMove), in a BSP loaded in memory
 void		DG_ApplyLightmapMoves( uint8_t *bsp, const std::vector<dgLightmapMove> &moves );
+// gives map models their lightmaps (see dgModelSurf), in a BSP loaded in memory
+void		DG_ApplyModelLayout( uint8_t *bsp, const std::vector<dgModelSurf> &surfs, const std::vector<float> &uv );
 // gives faceted round walls smooth normals (as the bake shades them), in a BSP loaded in memory
 void		DG_SmoothMapNormals( uint8_t *bsp );
 

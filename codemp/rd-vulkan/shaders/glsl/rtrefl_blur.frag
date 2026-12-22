@@ -4,14 +4,14 @@
 #include "global.h"
 
 /*
-DevoJK: screen-space reflections, pass 2 - the finished reflections blurred, once along x
+DevoJK: ray-traced reflections, pass 2 - the finished reflections blurred, once along x
 and once along y (push.params.xy = the direction).
 
 The blur works on the result - colour and trust together - not on the picture the rays
 looked into: that is what turns the borders between "found" and "not found", and the
 grain of the trace's offset steps, into smooth gradients.
 
-How wide depends on how far behind the mirror the reflected thing is (see ssr_rays.frag):
+How wide depends on how far behind the mirror the reflected thing is (see rtrefl_rays.frag):
 right at the surface hardly at all, far away over 20 pixels to each side. One width for
 everything washed out the small reflections of far-off lamps.
 
@@ -26,8 +26,8 @@ layout(set = 1, binding = 0) uniform sampler2D reflect_texture;		// the pass bef
 layout(location = 0) in vec2 frag_tex_coord;
 layout(location = 0) out vec4 out_color;
 
-layout(push_constant) uniform SSRParams {
-	vkSSR_t push;
+layout(push_constant) uniform RTReflParams {
+	vkRTRefl_t push;
 };
 
 // 1 / eye depth under a reflection pixel (at its place times the sizes' ratio), 0 = sky
@@ -45,13 +45,13 @@ void main()
 	ivec2 last = textureSize( reflect_texture, 0 ) - 1;
 	ivec2 axis = ivec2( push.params.xy );
 	vec4 here = texelFetch( reflect_texture, p, 0 );
-	float far = DEVO_SSR_FAR( here.a );
-	here.a = DEVO_SSR_TRUST( here.a );
+	float far = DEVO_RTREFL_FAR( here.a );
+	here.a = DEVO_RTREFL_TRUST( here.a );
 	// (the second pass hands on the plain trust, the first one keeps both for it)
 	bool second = push.params.y > 0.5;
 	float k = inv_depth( p );
 	if ( k <= 0.0 ) {
-		out_color = vec4( here.rgb, second ? here.a : DEVO_SSR_PACK( here.a, far ) );
+		out_color = vec4( here.rgb, second ? here.a : DEVO_RTREFL_PACK( here.a, far ) );
 		return;
 	}
 	// between samples, in this image's pixels - so the blur follows r_devoRTQuality: more
@@ -81,10 +81,10 @@ void main()
 		float off = abs( inv_depth( q ) / expected - 1.0 );
 		float w = exp( -float( i * i ) * 0.1 ) * max( 1.0 - off * 30.0, 0.0 );
 		vec4 c = texelFetch( reflect_texture, q, 0 );
-		sum += vec4( c.rgb, DEVO_SSR_TRUST( c.a ) ) * w;
-		fars += DEVO_SSR_FAR( c.a ) * w;
+		sum += vec4( c.rgb, DEVO_RTREFL_TRUST( c.a ) ) * w;
+		fars += DEVO_RTREFL_FAR( c.a ) * w;
 		weights += w;
 	}
 	sum /= weights;
-	out_color = vec4( sum.rgb, second ? sum.a : DEVO_SSR_PACK( sum.a, fars / weights ) );
+	out_color = vec4( sum.rgb, second ? sum.a : DEVO_RTREFL_PACK( sum.a, fars / weights ) );
 }

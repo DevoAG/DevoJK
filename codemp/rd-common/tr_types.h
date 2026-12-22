@@ -124,6 +124,10 @@ typedef enum {
 	RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
 
+// DevoJK: an effect sprite (RT_SPRITE, RT_ORIENTED_QUAD) whose 'frame' is this carries its
+// speed, in units per second, in 'oldorigin': the renderer blurs it along its own motion
+#define REF_FX_MOTION			0x464D5631
+
 typedef struct miniRefEntity_s
 {
 	refEntityType_t		reType;

@@ -374,7 +374,9 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 		while ( perX < (int)ceilf( sqrtf( (float)atlasPages ) ) )
 			perX *= 2;
 		int perY = (int)ceilf( (float)atlasPages / perX );
-		const int maxScale = Q_max( 1, glConfig.maxTextureSize / DEFAULT_LIGHTMAP_SIZE );
+		// baked lightmaps are never shrunk to maxTextureSize, so only the GPU limits them: the
+		// tallest image is a page's lamp masks, up to four layers and the light directions
+		const int maxScale = Q_max( 1, Q_max( glConfig.maxTextureSize, vk.maxImageDimension / 5 ) / DEFAULT_LIGHTMAP_SIZE );
 
 		int pageSize = DEFAULT_LIGHTMAP_SIZE, devoPages = 0;
 		devoGILightmaps = R_DevoGI_Process( worldData.name, fileBase, (const dheader_t *)fileBase, maxScale, &pageSize, &devoPages );
@@ -1447,6 +1449,17 @@ static void ParseTriSurf( const dsurface_t *ds, const drawVert_t *verts, msurfac
 			R_ColorShiftLightingBytes( verts[i].color[j], tri->verts[i].color[j], qtrue );
 		}
 	}
+
+#ifdef USE_VK_PBR
+	// DevoGI high spec: a map model lit live finds its lamp masks by its vertex's number
+	// (see R_DevoGI_PatchVertexColors). The number rides in the fourth place of the
+	// vertex's light direction, counted from 1 (0: none).
+	if ( LittleLong( ds->lightmapNum[0] ) == LIGHTMAP_BY_VERTEX && R_DevoGI_VertexMasks() ) {
+		const int first = LittleLong( ds->firstVert );
+		for ( i = 0; i < numVerts; i++ )
+			tri->verts[i].lightdir[3] = (float)( first + i + 1 );
+	}
+#endif
 
 	// copy indexes
 	indexes += LittleLong( ds->firstIndex );
@@ -3509,6 +3522,7 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index )
 		// try will not look at the partially loaded version
 		tr.world = NULL;
 		tr.mapLoading = qtrue;
+		R_DevoGI_ResetMapModels();	// DevoJK: the map models' list belongs to the old map
 	}
 
 	// check for cached disk file from the server first...

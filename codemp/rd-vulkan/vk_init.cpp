@@ -486,6 +486,8 @@ void vk_initialize( void )
 		}
 	}
 
+	vk.maxImageDimension = (int)props.limits.maxImageDimension2D;
+
 	// maxTextureSize must not exceed IMAGE_CHUNK_SIZE
 	glConfig.maxTextureSize = MIN( props.limits.maxImageDimension2D, log2pad( sqrtf( IMAGE_CHUNK_SIZE / 4 ), 0 ) );
 	if ( glConfig.maxTextureSize > MAX_TEXTURE_SIZE )
@@ -610,16 +612,21 @@ void vk_initialize( void )
 
 	// DevoJK: the ray-traced reflections (tr_devo_rt.cpp; the framebuffer path too: they
 	// copy the main colour buffer; and they lie over the cubemap reflections, so they need
-	// those). Their passes still carry the "ssr" names of the screen-space reflections
-	// they grew out of
+	// those). They grew out of screen-space reflections; the names now say rtrefl, so a
+	// real screen-space pass can come back one day as a thing of its own
 #ifdef VK_CUBEMAP
 	if ( r_devoRT->integer && vk.fboActive && vk.cubemapActive )
-		vk.ssrActive = qtrue;
+		vk.rtreflActive = qtrue;
 #endif
+
+	// DevoJK: soft sprites - effect sprites fade where they meet the world, so smoke and fire
+	// show no hard line where they cut into a floor or a wall (they read the world's depth)
+	if ( r_devoSoftSprites->integer && vk.fboActive )
+		vk.softSpritesActive = qtrue;
 
 	// enable/disable depth extraction for optional postfx
 	// ~sunny, replace with z-prepass later
-	if (vk.ssaoActive || vk.motionBlurActive || vk.ssrActive)
+	if (vk.ssaoActive || vk.motionBlurActive || vk.rtreflActive || vk.softSpritesActive)
 	{
 		vk.depth.extract.enabled = qtrue;
 	}
@@ -752,8 +759,8 @@ void vk_shutdown( void )
 		qvkDestroyPipelineLayout(vk.device, vk.motionBlur.pipeline_layout, NULL);
 		qvkDestroyPipelineLayout(vk.device, vk.motionBlur.velocity_layout, NULL);
 	}
-	if ( vk.ssrActive )
-		qvkDestroyPipelineLayout(vk.device, vk.ssr.pipeline_layout, NULL);
+	if ( vk.rtreflActive )
+		qvkDestroyPipelineLayout(vk.device, vk.rtrefl.pipeline_layout, NULL);
 	vk_devo_rt_destroy();
 #endif
 

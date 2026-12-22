@@ -107,7 +107,8 @@ typedef unsigned int uvec4_t[4];
 	3 +										/* cubemap: msaa, resolve, depth */ \
 	1 +										/* refraction extract */ \
 	4 +										/* depth extract, brdf table, ssao extract and blur */ \
-	5 +										/* screen-space reflections: picture, result, blur, two histories */ \
+	1 +										/* soft sprites: the solid world's depth */ \
+	5 +										/* ray-traced reflections: picture, result, blur, two histories */ \
 	4 )										/* motion blur: velocity, tile, neighbour, result */
 
 #define GLOBAL_SHADER_C
@@ -550,6 +551,10 @@ typedef struct {
 	float	mvp[16];
 } pushConst;
 
+// DevoJK: the pixel shaders' share of the push constants, right behind the matrix: how far
+// each of the three textures flows while the shutter is open (gen_frag's DevoFlowing)
+#define DEVO_FLOW_FLOATS	8
+
 struct vkRenderPassDef_t {
 	VkAttachmentDescription attachments[3];
 	struct {
@@ -758,6 +763,16 @@ typedef struct {
 			VkFramebuffer		framebuffer;
 			VkShaderModule		depth_extract_fs[2];
 		} extract;
+
+		// DevoJK soft sprites: the solid world's eye depth, taken right after the depth
+		// pre-pass, so effect sprites can fade out where they meet it (see RB_DevoSoftDepth)
+		struct {
+			VkImage				image;
+			VkImageView			image_view;
+			VkDescriptorSet		descriptor;
+			VkFramebuffer		framebuffer;
+			qboolean			ready;		// filled for the view being drawn now
+		} soft;
 #endif
 	} depth;
 
@@ -841,8 +856,8 @@ typedef struct {
 		VkFramebuffer	framebuffer;
 	};
 
-	// DevoJK: screen-space reflections, made once the world is drawn and read by the next
-	// frame's shiny surfaces (see vk_ssr_capture)
+	// DevoJK: ray-traced reflections, made once the world is drawn and read by the next
+	// frame's shiny surfaces (see vk_rtrefl_capture)
 	struct {
 		// the picture the rays look into, kept small and blurred: at the rays' size (half
 		// the screen's by default, r_devoRTQuality), with a half and a quarter of that
@@ -867,7 +882,7 @@ typedef struct {
 		qboolean		valid;			// made at least once since the images were created
 		const void		*world;			// the map it showed
 		float			clip[16];		// its projection * view (column-major, y flipped)
-	} ssr;
+	} rtrefl;
 
 	// motion blur: per-pixel velocity, its largest value per tile and per 3x3 tiles,
 	// the blurred picture, and the passes that make them (see vk_motionblur.cpp)
@@ -940,7 +955,7 @@ typedef struct {
 			vkRenderPass_t velocity;	// two-channel float targets (velocity, tiles)
 			vkRenderPass_t result;		// the blurred colour
 		} motionBlur;
-		vkRenderPass_t ssr;				// DevoJK: screen-space reflections (trace and blur)
+		vkRenderPass_t rtrefl;				// DevoJK: ray-traced reflections (trace and blur)
 	} render_pass;
 
 	struct {
@@ -1184,9 +1199,9 @@ typedef struct {
 		VkShaderModule motionblur_neighbor_fs;
 		VkShaderModule motionblur_gather_fs;
 		VkShaderModule motionblur_copy_fs;
-		VkShaderModule ssr_rays_fs;		// DevoJK: the ray-traced reflections' trace (tr_devo_rt.cpp)
-		VkShaderModule ssr_blur_fs;
-		VkShaderModule ssr_history_fs;
+		VkShaderModule rtrefl_rays_fs;		// DevoJK: the ray-traced reflections' trace (tr_devo_rt.cpp)
+		VkShaderModule rtrefl_blur_fs;
+		VkShaderModule rtrefl_history_fs;
 #endif
 	} shaders;
 
@@ -1236,7 +1251,8 @@ typedef struct {
 	qboolean refractionActive;
 	qboolean ssaoActive;
 	qboolean motionBlurActive;
-	qboolean ssrActive;			// DevoJK: screen-space reflections (see vk_ssr_capture)
+	qboolean rtreflActive;			// DevoJK: ray-traced reflections (see vk_rtrefl_capture)
+	qboolean softSpritesActive;		// DevoJK: effect sprites fade where they meet the world (see RB_DevoSoftDepth)
 
 	qboolean	offscreenRender;
 	qboolean	windowAdjusted;
@@ -1267,6 +1283,7 @@ typedef struct {
 	renderPass_t renderPassIndex;
 
 	uint32_t image_chunk_size;
+	int maxImageDimension;		// the GPU's own limit; glConfig.maxTextureSize is the engine's lower one
 	uint32_t maxBoundDescriptorSets;
 	
 #ifdef USE_UPLOAD_QUEUE
@@ -1397,7 +1414,7 @@ void		vk_set_depthrange( const Vk_Depth_Range depthRange );
 
 pushConst	*vk_get_push_constant();
 
-void		vk_update_mvp( const float *m );
+void		vk_update_mvp( const float *m, const float *flow = NULL );
 
 void		vk_create_render_passes( void );
 void		vk_destroy_render_passes( void );
@@ -1482,6 +1499,7 @@ void		vk_record_buffer_memory_barrier( VkCommandBuffer cb, VkBuffer buffer,
 
 // depth
 void		vk_depth_extract( uint32_t width, uint32_t height );
+void		vk_depth_extract_soft( uint32_t width, uint32_t height );	// DevoJK: into vk.depth.soft
 
 // post-processing
 void		vk_begin_post_blend_render_pass( VkRenderPass renderpass, qboolean clearValues );
@@ -1551,7 +1569,8 @@ void		vk_ssao_blend( void );
 
 // motion blur
 void		vk_motion_blur( void );
-void		vk_ssr_capture( void );
+float		vk_devo_motion_time( void );
+void		vk_rtrefl_capture( void );
 
 // DevoJK ray-traced reflections (tr_devo_rt.cpp)
 VkDescriptorSetLayout	vk_devo_rt_set_layout( void );
@@ -1562,7 +1581,7 @@ VkDescriptorSet	vk_devo_rt_models( uint32_t *offset );
 VkDescriptorSetLayout	vk_devo_rt_glass_layout( void );
 VkDescriptorSet	vk_devo_rt_glass_set( void );
 void		vk_devo_rt_destroy( void );
-void		vk_ssr_show_rays( void );
+void		vk_rtrefl_show_rays( void );
 
 // debug
 void		vk_set_object_name( uint64_t obj, const char *objName, VkDebugReportObjectTypeEXT objType );

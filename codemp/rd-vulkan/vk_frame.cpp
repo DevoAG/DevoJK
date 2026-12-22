@@ -190,6 +190,11 @@ void vk_create_framebuffers()
 
 	    VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.depth.extract.framebuffer ) );
 	    VK_SET_OBJECT_NAME( vk.depth.extract.framebuffer, "framebuffer - depth extract", VK_DEBUG_REPORT_OBJECT_TYPE_FRAMEBUFFER_EXT );
+
+		// DevoJK soft sprites
+		attachments[0] = vk.depth.soft.image_view;
+	    VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.depth.soft.framebuffer ) );
+	    VK_SET_OBJECT_NAME( vk.depth.soft.framebuffer, "framebuffer - soft sprites depth", VK_DEBUG_REPORT_OBJECT_TYPE_FRAMEBUFFER_EXT );
     }
 #endif
 
@@ -369,20 +374,20 @@ void vk_create_framebuffers()
         VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.motionBlur.result.framebuffer ) );
     }
 
-    // DevoJK: screen-space reflections
-    if ( vk.ssrActive )
+    // DevoJK: ray-traced reflections
+    if ( vk.rtreflActive )
     {
         desc.attachmentCount = 1;
-        desc.renderPass = vk.render_pass.ssr.handle;
-        desc.width = vk.ssr.w1;
-        desc.height = vk.ssr.h1;
-        attachments[0] = vk.ssr.result.image_view;
-        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.ssr.result.framebuffer ) );
-        attachments[0] = vk.ssr.blur.image_view;
-        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.ssr.blur.framebuffer ) );
+        desc.renderPass = vk.render_pass.rtrefl.handle;
+        desc.width = vk.rtrefl.w1;
+        desc.height = vk.rtrefl.h1;
+        attachments[0] = vk.rtrefl.result.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.rtrefl.result.framebuffer ) );
+        attachments[0] = vk.rtrefl.blur.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.rtrefl.blur.framebuffer ) );
         for ( i = 0; i < 2; i++ ) {
-            attachments[0] = vk.ssr.history[i].image_view;
-            VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.ssr.history[i].framebuffer ) );
+            attachments[0] = vk.rtrefl.history[i].image_view;
+            VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.rtrefl.history[i].framebuffer ) );
         }
     }
 }
@@ -425,6 +430,7 @@ void vk_destroy_framebuffers( void )
 
 #ifdef USE_VK_PBR
     vk_destroy_framebuffer( &vk.depth.extract.framebuffer );
+    vk_destroy_framebuffer( &vk.depth.soft.framebuffer );
 
 #ifdef VK_PBR_BRDFLUT
     vk_destroy_framebuffer( &vk.framebuffers.brdflut );
@@ -445,10 +451,10 @@ void vk_destroy_framebuffers( void )
     vk_destroy_framebuffer( &vk.motionBlur.tile.framebuffer );
     vk_destroy_framebuffer( &vk.motionBlur.neighbor.framebuffer );
     vk_destroy_framebuffer( &vk.motionBlur.result.framebuffer );
-    vk_destroy_framebuffer( &vk.ssr.result.framebuffer );
-    vk_destroy_framebuffer( &vk.ssr.blur.framebuffer );
-    vk_destroy_framebuffer( &vk.ssr.history[0].framebuffer );
-    vk_destroy_framebuffer( &vk.ssr.history[1].framebuffer );
+    vk_destroy_framebuffer( &vk.rtrefl.result.framebuffer );
+    vk_destroy_framebuffer( &vk.rtrefl.blur.framebuffer );
+    vk_destroy_framebuffer( &vk.rtrefl.history[0].framebuffer );
+    vk_destroy_framebuffer( &vk.rtrefl.history[1].framebuffer );
 #endif
 }
 
@@ -837,7 +843,7 @@ void vk_end_frame( void )
 
         // DevoJK: the ray-traced reflections' test view (r_devoRTView), over the finished
         // picture - before a screenshot copies it
-        vk_ssr_show_rays();
+        vk_rtrefl_show_rays();
 
         if ( backEnd.screenshotMask && vk.capture.image )
         {

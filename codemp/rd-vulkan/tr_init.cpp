@@ -1045,6 +1045,7 @@ void R_Register( void )
 #endif
 	r_motionBlur						= ri.Cvar_Get("r_motionBlur",						"1",						CVAR_ARCHIVE | CVAR_LATCH, "Motion blur of the 3D view: each pixel is blurred along its own motion on screen (camera, players and NPCs), the HUD stays sharp (0 = off, 1 = on)" );
 	r_devoRT							= ri.Cvar_Get("r_devoRT",							"1",							CVAR_ARCHIVE | CVAR_LATCH, "Ray-traced reflections: rays are shot into the map itself, so reflections never stop at the screen's edges; where a ray finds nothing, the map's cubemap shows (0 = cubemaps only, 1 = on; needs a vid_restart)" );
+	r_devoSoftSprites					= ri.Cvar_Get("r_devoSoftSprites",				"1",							CVAR_ARCHIVE | CVAR_LATCH, "Soft sprites: smoke, fire and glows fade out where they meet a floor or a wall, instead of cutting into it with a hard line (0 = off, 1 = on; needs a vid_restart)" );
 	r_devoRTView						= ri.Cvar_Get("r_devoRTView",						"0",							CVAR_TEMP, "Ray-traced reflections, test views: 1 = how far each pixel's reflected ray went (blue near, red far, black nothing hit), 2 = how much work each ray was (blue little, red a lot), 3 = what each ray sees" );
 	r_devoRTQuality						= ri.Cvar_Get("r_devoRTQuality",					"0.5",							CVAR_ARCHIVE | CVAR_LATCH, "Ray-traced reflections, quality: how many rays, as a share of the screen's size each way (0.25 = a ray for every 4x4 pixels, the fastest; 0.5 = every 2x2; 1 = one for every pixel, the sharpest and slowest)" );
 	ri.Cvar_CheckRange( r_devoRTQuality, 0.25f, 1.0f, qfalse );

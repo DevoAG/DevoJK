@@ -292,11 +292,27 @@ Called inside the post-processing blend pass (vk_postfx_pass) once the world is 
 with the eye depth already extracted. Leaves the blend pass open again for whatever the
 view draws next.
 */
+/*
+How long the shutter stands open, in seconds, for what moves by itself in the picture being
+drawn: effect sprites and flowing water. 0 = draw them sharp. The blur pass below can't do
+those: it works from the depth image, where see-through things don't appear and water lies
+still. So they are blurred while they are drawn - a sprite as several fainter copies along
+its way (RB_DevoMotionCopies), water by sampling its texture along its flow (gen_frag's
+DevoFlowing) - as strongly as characters are (r_motionBlurCharacters).
+*/
+float vk_devo_motion_time( void )
+{
+	if ( !vk.motionBlurActive || backEnd.projection2D || backEnd.viewParms.devoShadow || backEnd.viewParms.targetCube != nullptr
+		|| ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
+		return 0.0f;
+	return Com_Clamp( 0.0f, 100.0f, r_motionBlurShutter->value ) * 0.001f * Com_Clamp( 0.0f, 6.0f, r_motionBlurCharacters->value );
+}
+
 void vk_motion_blur( void )
 {
 	if ( !vk.motionBlurActive ) {
 		// (the depth extraction and the reflections bound their own pipelines)
-		if ( vk.ssrActive )
+		if ( vk.rtreflActive )
 			MB_RestoreState();
 		return;
 	}
@@ -400,7 +416,7 @@ void vk_motion_blur( void )
 }
 
 /*
-DevoJK: screen-space reflections.
+DevoJK: ray-traced reflections.
 
 A shiny floor reflects what is really in the room: a lamp on the wall shows right under
 the lamp, and the reflection stays put as the camera moves. The cubemaps can't give that -
@@ -410,18 +426,18 @@ everything is: each pixel's colour and its depth. So once the world is drawn:
 1. picture - the frame, shrunk to half, a quarter and an eighth of the screen's size
 2. trace   - at a part of the screen's size (r_devoRTQuality), every pixel's reflected
              ray is shot into the map's triangles; where it meets something in view, the
-             picture there is the reflection, elsewhere what the ray found (ssr_rays.frag,
+             picture there is the reflection, elsewhere what the ray found (rtrefl_rays.frag,
              tr_devo_rt.cpp; at first these were screen-space reflections, which followed
              the rays across the picture alone)
 3. blur    - that result blurred along x and along y, staying on each surface
-             (ssr_blur.frag)
+             (rtrefl_blur.frag)
 4. history - blended into the reflections of the frames before, so nothing flickers as the
-             camera moves (ssr_history.frag)
+             camera moves (rtrefl_history.frag)
 
 The next frame's shiny surfaces look the finished reflection up at their own place
-(DevoSSR in gen_frag). Where there is none - the ray left the screen, or the thing was
+(DevoRTRefl in gen_frag). Where there is none - the ray left the screen, or the thing was
 hidden - they show the cubemap's soft light, without its picture. Glass isn't in the depth
-image: it follows its own rays in the shrunk picture (DevoGlassSSR).
+image: it follows its own rays in the shrunk picture (DevoGlassRays).
 
 The rays used to be followed in the surfaces' own shader. Whether a ray found something is
 a yes or no, different from one pixel to the next, and nothing after that shader could
@@ -436,8 +452,8 @@ Called from vk_postfx_pass for the player's own view, outside any render pass (t
 pass and the depth extraction have just ended).
 */
 
-// a barrier on the SSR picture between the copy's steps
-static void SSR_Barrier( VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to,
+// a barrier on the reflections' picture between the copy's steps
+static void RTRefl_Barrier( VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to,
 	VkAccessFlags srcAccess, VkAccessFlags dstAccess, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage )
 {
 	VkImageMemoryBarrier b;
@@ -458,7 +474,7 @@ static void SSR_Barrier( VkCommandBuffer cb, VkImage image, VkImageLayout from, 
 
 // a rectangle of one image shrunk into a rectangle of another (or of the same one),
 // each pixel the blend of the ones it covers
-static void SSR_Blit( VkCommandBuffer cb, VkImage src, VkImageLayout srcLayout, int sx, int sy, int sw, int sh,
+static void RTRefl_Blit( VkCommandBuffer cb, VkImage src, VkImageLayout srcLayout, int sx, int sy, int sw, int sh,
 	VkImage dst, VkImageLayout dstLayout, int dx, int dy, int dw, int dh )
 {
 	VkImageBlit r;
@@ -481,29 +497,29 @@ a thin lamp could flicker in and out). The three sit in one image - the half on 
 quarter and the eighth side by side below - so the trace reads them through one texture,
 the smaller ones for things farther away.
 */
-static void SSR_ShrinkPicture( VkCommandBuffer cb )
+static void RTRefl_ShrinkPicture( VkCommandBuffer cb )
 {
-	const VkImage pic = vk.ssr.color_image;
-	const int w1 = vk.ssr.w1, h1 = vk.ssr.h1, w2 = vk.ssr.w2, h2 = vk.ssr.h2, w3 = vk.ssr.w3, h3 = vk.ssr.h3;
+	const VkImage pic = vk.rtrefl.color_image;
+	const int w1 = vk.rtrefl.w1, h1 = vk.rtrefl.h1, w2 = vk.rtrefl.w2, h2 = vk.rtrefl.h2, w3 = vk.rtrefl.w3, h3 = vk.rtrefl.h3;
 
 	vk_record_image_layout_transition( cb, vk.color_image, VK_IMAGE_ASPECT_COLOR_BIT,
 		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0 );
-	SSR_Barrier( cb, pic, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+	RTRefl_Barrier( cb, pic, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
 		VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT );
 
-	SSR_Blit( cb, vk.color_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0, glConfig.vidWidth, glConfig.vidHeight,
+	RTRefl_Blit( cb, vk.color_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0, glConfig.vidWidth, glConfig.vidHeight,
 		pic, VK_IMAGE_LAYOUT_GENERAL, 0, 0, w1, h1 );
-	SSR_Barrier( cb, pic, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+	RTRefl_Barrier( cb, pic, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
 		VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
 		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT );
-	SSR_Blit( cb, pic, VK_IMAGE_LAYOUT_GENERAL, 0, 0, w1, h1, pic, VK_IMAGE_LAYOUT_GENERAL, 0, h1, w2, h2 );
-	SSR_Barrier( cb, pic, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+	RTRefl_Blit( cb, pic, VK_IMAGE_LAYOUT_GENERAL, 0, 0, w1, h1, pic, VK_IMAGE_LAYOUT_GENERAL, 0, h1, w2, h2 );
+	RTRefl_Barrier( cb, pic, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
 		VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
 		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT );
-	SSR_Blit( cb, pic, VK_IMAGE_LAYOUT_GENERAL, 0, h1, w2, h2, pic, VK_IMAGE_LAYOUT_GENERAL, w2, h1, w3, h3 );
+	RTRefl_Blit( cb, pic, VK_IMAGE_LAYOUT_GENERAL, 0, h1, w2, h2, pic, VK_IMAGE_LAYOUT_GENERAL, w2, h1, w3, h3 );
 
-	SSR_Barrier( cb, pic, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+	RTRefl_Barrier( cb, pic, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
 		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT );
 	vk_record_image_layout_transition( cb, vk.color_image, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -513,37 +529,37 @@ static void SSR_ShrinkPicture( VkCommandBuffer cb )
 // one full-screen pass of the reflections: reads the depth and one image, draws into another
 // (history: the frames before, only for the last pass; rays: the map's triangles, only for
 // the ray-traced trace)
-static void SSR_Pass( VkPipeline pipeline, VkDescriptorSet source, VkDescriptorSet history, VkFramebuffer target, const vkSSR_t *push,
+static void RTRefl_Pass( VkPipeline pipeline, VkDescriptorSet source, VkDescriptorSet history, VkFramebuffer target, const vkRTRefl_t *push,
 	VkDescriptorSet rays = VK_NULL_HANDLE, VkDescriptorSet light = VK_NULL_HANDLE,
 	VkDescriptorSet models = VK_NULL_HANDLE, uint32_t modelsOffset = 0 )
 {
 	const VkDescriptorSet sets[5] = { vk.depth.extract.descriptor, source, history, rays, light };
 	VkCommandBuffer cb = vk.cmd->command_buffer;
 
-	MB_BeginPass( &vk.render_pass.ssr, target, vk.ssr.w1, vk.ssr.h1 );
+	MB_BeginPass( &vk.render_pass.rtrefl, target, vk.rtrefl.w1, vk.rtrefl.h1 );
 	qvkCmdBindPipeline( cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
-	qvkCmdBindDescriptorSets( cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.ssr.pipeline_layout, 0, rays ? 5 : 3, sets, 0, NULL );
+	qvkCmdBindDescriptorSets( cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.rtrefl.pipeline_layout, 0, rays ? 5 : 3, sets, 0, NULL );
 	if ( models )
-		qvkCmdBindDescriptorSets( cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.ssr.pipeline_layout, 5, 1, &models, 1, &modelsOffset );
-	qvkCmdPushConstants( cb, vk.ssr.pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( *push ), push );
+		qvkCmdBindDescriptorSets( cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.rtrefl.pipeline_layout, 5, 1, &models, 1, &modelsOffset );
+	qvkCmdPushConstants( cb, vk.rtrefl.pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( *push ), push );
 	qvkCmdDraw( cb, 4, 1, 0, 0 );
 	vk_end_render_pass();
 }
 
 // the rays' test view (r_devoRTView): what they found, stretched over the whole screen
 // in place of the picture (the reflections' own image is smaller, see r_devoRTQuality)
-static void SSR_ShowRays( VkCommandBuffer cb )
+static void RTRefl_ShowRays( VkCommandBuffer cb )
 {
-	SSR_Barrier( cb, vk.ssr.result.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+	RTRefl_Barrier( cb, vk.rtrefl.result.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 		VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
 		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT );
 	vk_record_image_layout_transition( cb, vk.color_image, VK_IMAGE_ASPECT_COLOR_BIT,
 		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
-	SSR_Blit( cb, vk.ssr.result.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0, vk.ssr.w1, vk.ssr.h1,
+	RTRefl_Blit( cb, vk.rtrefl.result.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0, vk.rtrefl.w1, vk.rtrefl.h1,
 		vk.color_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0, glConfig.vidWidth, glConfig.vidHeight );
 	vk_record_image_layout_transition( cb, vk.color_image, VK_IMAGE_ASPECT_COLOR_BIT,
 		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
-	SSR_Barrier( cb, vk.ssr.result.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+	RTRefl_Barrier( cb, vk.rtrefl.result.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
 		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT );
 }
@@ -553,32 +569,32 @@ static void SSR_ShowRays( VkCommandBuffer cb )
 // anti-aliasing, ending it writes the whole picture again, so the view must come after
 // that. The rest of the frame expects a render pass to be open: an empty one is opened
 // on the reflections' own scratch image (the blur's, made again every frame)
-void vk_ssr_show_rays( void )
+void vk_rtrefl_show_rays( void )
 {
-	if ( !vk.ssr.showRays || !vk.ssr.result.image )
+	if ( !vk.rtrefl.showRays || !vk.rtrefl.result.image )
 		return;
-	vk.ssr.showRays = qfalse;
+	vk.rtrefl.showRays = qfalse;
 	vk_end_render_pass();
-	SSR_ShowRays( vk.cmd->command_buffer );
-	MB_BeginPass( &vk.render_pass.ssr, vk.ssr.blur.framebuffer, vk.ssr.w1, vk.ssr.h1 );
+	RTRefl_ShowRays( vk.cmd->command_buffer );
+	MB_BeginPass( &vk.render_pass.rtrefl, vk.rtrefl.blur.framebuffer, vk.rtrefl.w1, vk.rtrefl.h1 );
 }
 
-void vk_ssr_capture( void )
+void vk_rtrefl_capture( void )
 {
-	if ( !vk.ssrActive || !vk.ssr.color_image || !vk.ssr.result.image )
+	if ( !vk.rtreflActive || !vk.rtrefl.color_image || !vk.rtrefl.result.image )
 		return;
 	// (no rays on this map yet: the surfaces show their cubemaps alone)
-	if ( !vk_devo_rt_ready() || !vk.ssr.rays_pipeline ) {
-		vk.ssr.valid = qfalse;
+	if ( !vk_devo_rt_ready() || !vk.rtrefl.rays_pipeline ) {
+		vk.rtrefl.valid = qfalse;
 		return;
 	}
 
 	const int profPrev = vk_devo_profile_category();
 	vk_devo_profile_mark( DEVO_PROF_POST );
 
-	SSR_ShrinkPicture( vk.cmd->command_buffer );
+	RTRefl_ShrinkPicture( vk.cmd->command_buffer );
 
-	vkSSR_t push;
+	vkRTRefl_t push;
 	Com_Memset( &push, 0, sizeof( push ) );
 
 	// eye position from the pixel and its depth (see global.h)
@@ -587,7 +603,7 @@ void vk_ssr_capture( void )
 	push.eye[1] = p[0] != 0.0f ? -p[12] / p[0] : 0.0f;			// cx
 	push.eye[2] = p[5] != 0.0f ? -1.0f / p[5] : 1.0f;			// ay (y is flipped)
 	// where the largest picture ends in the shrunk picture's image
-	push.eye[3] = (float)vk.ssr.h1 / (float)( vk.ssr.h1 + vk.ssr.h2 );
+	push.eye[3] = (float)vk.rtrefl.h1 / (float)( vk.rtrefl.h1 + vk.rtrefl.h2 );
 
 	// the world's up, seen from the eye
 	const float *mv = backEnd.viewParms.world.modelViewMatrix;
@@ -595,36 +611,36 @@ void vk_ssr_capture( void )
 	push.up[1] = mv[9];
 	push.up[2] = mv[10];
 	// w: 1 while fullrender makes a picture: the rays reach further and look at more of
-	// the map, and the reflections come out sharper (ssr_rays.frag, ssr_blur.frag)
+	// the map, and the reflections come out sharper (rtrefl_rays.frag, rtrefl_blur.frag)
 	push.up[3] = R_DevoFullRender_Active() ? 1.0f : 0.0f;
 
 	// the rays' steps start elsewhere every frame (the golden ratio spreads them evenly)
-	vk.ssr.frame = ( vk.ssr.frame + 1 ) & 63;
-	push.params[2] = vk.ssr.frame * 0.61803399f;
+	vk.rtrefl.frame = ( vk.rtrefl.frame + 1 ) & 63;
+	push.params[2] = vk.rtrefl.frame * 0.61803399f;
 
 	// the last frame's camera, seen from this one (as in vk_motion_blur), and this frame's
 	// share in the blend: about a seventh of a second of frames, at least five of them.
 	// All of it after a pause, on another map, or when the view jumped
-	const VkDescriptorSet before = vk.ssr.history[vk.ssr.current].descriptor;
-	const int dt = backEnd.refdef.time - vk.ssr.time;
+	const VkDescriptorSet before = vk.rtrefl.history[vk.rtrefl.current].descriptor;
+	const int dt = backEnd.refdef.time - vk.rtrefl.time;
 	float inv[16], m[16];
 	MB_RigidInverse( backEnd.viewParms.world.modelViewMatrix, inv );
-	MB_Mul( vk.ssr.clip, inv, m );
+	MB_Mul( vk.rtrefl.clip, inv, m );
 	for ( int c = 0; c < 4; c++ ) {
 		push.prev_x[c] = m[c * 4 + 0];
 		push.prev_y[c] = m[c * 4 + 1];
 		push.prev_w[c] = m[c * 4 + 3];
 	}
 	push.params[3] = 1.0f;
-	if ( vk.ssr.valid && vk.ssr.world == tr.world && dt >= 0 && dt < 250
-		&& Distance( vk.ssr.origin, backEnd.viewParms.ori.origin ) < 256.0f )
+	if ( vk.rtrefl.valid && vk.rtrefl.world == tr.world && dt >= 0 && dt < 250
+		&& Distance( vk.rtrefl.origin, backEnd.viewParms.ori.origin ) < 256.0f )
 		push.params[3] = Com_Clamp( 0.05f, 0.2f, dt / 150.0f );
 
 	{
 		// ray-traced (tr_devo_rt.cpp): the rays are shot into the map, so they need the way
 		// from eye space into the world - for this pass in prev_x/y/w (rows of a 3x4 matrix),
 		// which the history pass needs back as they were. params.x: the test view
-		vkSSR_t rays = push;
+		vkRTRefl_t rays = push;
 		const float *mvr = backEnd.viewParms.world.modelViewMatrix;
 		float eyeToWorld[16];
 		MB_RigidInverse( mvr, eyeToWorld );
@@ -638,29 +654,29 @@ void vk_ssr_capture( void )
 		uint32_t modelsOffset;
 		const VkDescriptorSet models = vk_devo_rt_models( &modelsOffset );
 		if ( models )
-			SSR_Pass( vk.ssr.rays_pipeline, vk.ssr.color_descriptor, before, vk.ssr.result.framebuffer, &rays,
+			RTRefl_Pass( vk.rtrefl.rays_pipeline, vk.rtrefl.color_descriptor, before, vk.rtrefl.result.framebuffer, &rays,
 				vk_devo_rt_set(), vk_devo_rt_light_set(), models, modelsOffset );
 		vk_devo_profile_mark( DEVO_PROF_POST );
-		// (shown at the frame's end, vk_ssr_show_rays: the rest of the frame still draws
+		// (shown at the frame's end, vk_rtrefl_show_rays: the rest of the frame still draws
 		// over the picture here - with anti-aliasing it is written again as a whole)
-		vk.ssr.showRays = r_devoRTView->integer ? qtrue : qfalse;
+		vk.rtrefl.showRays = r_devoRTView->integer ? qtrue : qfalse;
 	}
 
-	// (the direction only: the shader decides how wide, see ssr_blur.frag)
+	// (the direction only: the shader decides how wide, see rtrefl_blur.frag)
 	push.params[0] = 1.0f;
-	SSR_Pass( vk.ssr.blur_pipeline, vk.ssr.result.descriptor, before, vk.ssr.blur.framebuffer, &push );
+	RTRefl_Pass( vk.rtrefl.blur_pipeline, vk.rtrefl.result.descriptor, before, vk.rtrefl.blur.framebuffer, &push );
 	push.params[0] = 0.0f;
 	push.params[1] = 1.0f;
-	SSR_Pass( vk.ssr.blur_pipeline, vk.ssr.blur.descriptor, before, vk.ssr.result.framebuffer, &push );
+	RTRefl_Pass( vk.rtrefl.blur_pipeline, vk.rtrefl.blur.descriptor, before, vk.rtrefl.result.framebuffer, &push );
 
-	vk.ssr.current ^= 1;
-	SSR_Pass( vk.ssr.history_pipeline, vk.ssr.result.descriptor, before, vk.ssr.history[vk.ssr.current].framebuffer, &push );
+	vk.rtrefl.current ^= 1;
+	RTRefl_Pass( vk.rtrefl.history_pipeline, vk.rtrefl.result.descriptor, before, vk.rtrefl.history[vk.rtrefl.current].framebuffer, &push );
 
-	MB_CurrentClip( vk.ssr.clip );
-	vk.ssr.world = tr.world;
-	vk.ssr.time = backEnd.refdef.time;
-	VectorCopy( backEnd.viewParms.ori.origin, vk.ssr.origin );
-	vk.ssr.valid = qtrue;
+	MB_CurrentClip( vk.rtrefl.clip );
+	vk.rtrefl.world = tr.world;
+	vk.rtrefl.time = backEnd.refdef.time;
+	VectorCopy( backEnd.viewParms.ori.origin, vk.rtrefl.origin );
+	vk.rtrefl.valid = qtrue;
 
 	vk_devo_profile_mark( profPrev );
 }

@@ -83,7 +83,7 @@ pushConst *vk_get_push_constant() {
 	return &push_constants;
 }
 
-void vk_update_mvp( const float *m ) {
+void vk_update_mvp( const float *m, const float *flow ) {
 	//pushConst push_constants;
 
 	// Specify push constants.
@@ -94,6 +94,11 @@ void vk_update_mvp( const float *m ) {
 
 	qvkCmdPushConstants(vk.cmd->command_buffer, vk.pipeline_layout, 
 		VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push_constants), &push_constants);
+
+	// DevoJK: and how far the textures flow (motion blur): none, unless the draw says so
+	static const float still[DEVO_FLOW_FLOATS] = { 0 };
+	qvkCmdPushConstants( vk.cmd->command_buffer, vk.pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT,
+		sizeof( push_constants ), sizeof( still ), flow ? flow : still );
 
 #ifdef USE_VK_STATS
 	vk.stats.push_size += sizeof(push_constants);
@@ -701,6 +706,13 @@ void vk_update_attachment_descriptors( void ) {
 			info.imageLayout	= VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			desc.dstSet			= vk.depth.extract.descriptor;
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			// DevoJK soft sprites
+			if ( vk.depth.soft.image_view ) {
+				info.imageView	= vk.depth.soft.image_view;
+				desc.dstSet		= vk.depth.soft.descriptor;
+				qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+			}
 		}
 #ifdef VK_PBR_BRDFLUT
 		if( vk.cubemapActive )
@@ -737,30 +749,30 @@ void vk_update_attachment_descriptors( void ) {
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 		}
 #endif
-		// DevoJK: screen-space reflections - blended between pixels (a reflection seldom
+		// DevoJK: ray-traced reflections - blended between pixels (a reflection seldom
 		// lands on a pixel's centre)
-		if ( vk.ssrActive )
+		if ( vk.rtreflActive )
 		{
 			sd.gl_mag_filter = sd.gl_min_filter = GL_LINEAR;
 			sd.max_lod_1_0 = qtrue;
 			sd.noAnisotropy = qtrue;
 			info.sampler = vk_find_sampler( &sd );
 			info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			info.imageView = vk.ssr.color_image_view;
-			desc.dstSet = vk.ssr.color_descriptor;
+			info.imageView = vk.rtrefl.color_image_view;
+			desc.dstSet = vk.rtrefl.color_descriptor;
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 
-			info.imageView = vk.ssr.result.image_view;
-			desc.dstSet = vk.ssr.result.descriptor;
+			info.imageView = vk.rtrefl.result.image_view;
+			desc.dstSet = vk.rtrefl.result.descriptor;
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 
-			info.imageView = vk.ssr.blur.image_view;
-			desc.dstSet = vk.ssr.blur.descriptor;
+			info.imageView = vk.rtrefl.blur.image_view;
+			desc.dstSet = vk.rtrefl.blur.descriptor;
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 
 			for ( int h = 0; h < 2; h++ ) {
-				info.imageView = vk.ssr.history[h].image_view;
-				desc.dstSet = vk.ssr.history[h].descriptor;
+				info.imageView = vk.rtrefl.history[h].image_view;
+				desc.dstSet = vk.rtrefl.history[h].descriptor;
 				qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 			}
 		}
@@ -880,6 +892,7 @@ void vk_init_descriptors( void ) {
 		// depth extract
 		VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.depth.sampler_descriptor ) );
 		VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.depth.extract.descriptor ) );
+		VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.depth.soft.descriptor ) );	// DevoJK soft sprites
 
 #ifdef VK_PBR_BRDFLUT
 		if ( vk.cubemapActive )
@@ -898,13 +911,13 @@ void vk_init_descriptors( void ) {
 			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssao.blur.descriptor ) );
 		}
 #endif
-		// DevoJK: screen-space reflections
-		if ( vk.ssrActive ) {
-			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.color_descriptor ) );
-			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.result.descriptor ) );
-			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.blur.descriptor ) );
-			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.history[0].descriptor ) );
-			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.history[1].descriptor ) );
+		// DevoJK: ray-traced reflections
+		if ( vk.rtreflActive ) {
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.rtrefl.color_descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.rtrefl.result.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.rtrefl.blur.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.rtrefl.history[0].descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.rtrefl.history[1].descriptor ) );
 		}
 		// motion blur
 		if ( vk.motionBlurActive ) {
@@ -2061,6 +2074,41 @@ static void vk_set_attr_color( color4ub_t *dest, const qboolean skip ){
 }
 #endif
 
+/*
+DevoJK: how far a texture that scrolls moves while the shutter is open, in texture
+coordinates (waterfalls, streams, lava, force fields). The scroll speeds add up, and what
+comes after a scroll in the shader (tcMod scale, transform) scales its speed as well.
+Waves, stretching and turning have no one direction; they move little and stay sharp.
+*/
+static void vk_devo_texture_flow( const textureBundle_t *bundle, float seconds, float *out )
+{
+	out[0] = out[1] = 0.0f;
+	if ( bundle->isLightmap || !bundle->image[0] )
+		return;
+	for ( int tm = 0; tm < bundle->numTexMods; tm++ ) {
+		const texModInfo_t *mod = &bundle->texMods[tm];
+		if ( mod->type == TMOD_NONE )
+			break;
+		if ( mod->type == TMOD_SCROLL ) {
+			out[0] += mod->translate[0] * seconds;
+			out[1] += mod->translate[1] * seconds;
+		} else if ( mod->type == TMOD_SCALE ) {
+			out[0] *= mod->translate[0];
+			out[1] *= mod->translate[1];
+		} else if ( mod->type == TMOD_TRANSFORM ) {
+			const float s = out[0], t = out[1];
+			out[0] = s * mod->matrix[0][0] + t * mod->matrix[1][0];
+			out[1] = s * mod->matrix[0][1] + t * mod->matrix[1][1];
+		}
+	}
+	// (never more than half the texture: there it is an even smear anyway)
+	const float len = sqrtf( out[0] * out[0] + out[1] * out[1] );
+	if ( len > 0.5f ) {
+		out[0] *= 0.5f / len;
+		out[1] *= 0.5f / len;
+	}
+}
+
 static void vk_compute_tex_coords( const textureBundle_t *bundle, vktcMod_t *tcMod, vktcGen_t *tcGen ) {
 	vk_compute_tex_mods( bundle, tcMod->matrix, tcMod->offTurb ); 
 
@@ -3112,27 +3160,50 @@ void RB_StageIteratorGeneric( void )
 			if ( def.vk_light_flags & LIGHTDEF_USE_LIGHTMAP && pStage->bundle[1].image[0]
 				&& pStage->bundle[1].image[0]->devoMask )
 				vk_update_descriptor(  VK_DESC_DEVO_MASK, pStage->bundle[1].image[0]->devoMask->descriptor_set );
+			// a map model lit per vertex: its vertices' lamp masks (the vertex shader reads
+			// them, see R_DevoGI_PatchVertexColors)
+			else if ( ( def.vk_light_flags & ( LIGHTDEF_LIGHTTYPE_MASK ) ) == LIGHTDEF_USE_LIGHT_VERTEX && tr.devoVertexMask
+				&& backEnd.currentEntity == &tr.worldEntity && !tess.vbo_model )
+				vk_update_descriptor(  VK_DESC_DEVO_MASK, tr.devoVertexMask->descriptor_set );
 			else
 				vk_update_descriptor(  VK_DESC_DEVO_MASK, tr.whiteImage->descriptor_set );
 
-			// DevoJK: the last frame's finished screen-space reflections and its depth (see
-			// vk_ssr_capture; the depth image still holds that frame's, this frame's is put
-			// there once the world is drawn); white stand-ins without them - the camera's ssrParams.x then
+			// DevoJK: the last frame's finished ray-traced reflections and its depth (see
+			// vk_rtrefl_capture; the depth image still holds that frame's, this frame's is put
+			// there once the world is drawn); white stand-ins without them - the camera's rtreflParams.x then
 			// tells the shader not to look
-			if ( vk.ssrActive ) {
-				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, vk.ssr.history[vk.ssr.current].descriptor );
-				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, vk.depth.extract.descriptor );
+			if ( vk.rtreflActive ) {
+				vk_update_descriptor( VK_DESC_DEVO_RTREFL_COLOR, vk.rtrefl.history[vk.rtrefl.current].descriptor );
+				vk_update_descriptor( VK_DESC_DEVO_RTREFL_DEPTH, vk.depth.extract.descriptor );
 				// (glass shoots its own rays: the rays' data, see vk_devo_rt_glass_set)
-				vk_update_descriptor( VK_DESC_DEVO_SSR_PICTURE, vk_devo_rt_glass_set() );
+				vk_update_descriptor( VK_DESC_DEVO_RTREFL_PICTURE, vk_devo_rt_glass_set() );
 			} else {
-				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, tr.whiteImage->descriptor_set );
-				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, tr.whiteImage->descriptor_set );
-				vk_update_descriptor( VK_DESC_DEVO_SSR_PICTURE, vk_devo_rt_glass_set() );
+				vk_update_descriptor( VK_DESC_DEVO_RTREFL_COLOR, tr.whiteImage->descriptor_set );
+				vk_update_descriptor( VK_DESC_DEVO_RTREFL_DEPTH, tr.whiteImage->descriptor_set );
+				vk_update_descriptor( VK_DESC_DEVO_RTREFL_PICTURE, vk_devo_rt_glass_set() );
 			}
 			// (the map's own surfaces: a moving one isn't where the last frame's reflections
 			// saw it. Glass shows its cubemap alone)
+			// (y: the stage really is see-through. Many solid materials carry something else in
+			// their texture's alpha, and were taken for glass where it was low: ffa_bonus3's
+			// walls had hard-edged patches of glaring reflection)
+			uniform_global.devoRTRefl[0] = 0.0f;
+			uniform_global.devoRTRefl[1] = ( def.state_bits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_SRC_ALPHA ? 1.0f : 0.0f;
 			if ( backEnd.currentEntity == &tr.worldEntity && pStage->devoGloss < 2 )
-				uniform_global.devoSSR[0] = 1.0f;
+				uniform_global.devoRTRefl[0] = 1.0f;
+			// DevoJK: weapons and items lying around too (not the players and other animated
+			// Ghoul2 models: the reflections' pictures are too coarse for them to be worth the
+			// cost - they keep the cubemap, dimmed by the light that reaches them, gen_frag).
+			// Each spot looks up the last frame's
+			// reflections where it was seen then, and only takes them where that frame's depth
+			// there matches (see DevoRTRefl) - a player who moved finds someone else's depth
+			// and falls back to the cubemap for that moment, one who stands or walks slowly
+			// gets the real reflection of the room. Left out: the gun in the player's own hand
+			// (drawn at a squeezed depth, it never matches) and the map's moving parts.
+			else if ( backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity && tess.vbo_model && !is_ghoul2_vbo
+				&& pStage->devoGloss < 2 && !( backEnd.currentEntity->e.renderfx & ( RF_DEPTHHACK | RF_FIRST_PERSON ) )
+				&& backEnd.viewParms.portalView == PV_NONE )
+				uniform_global.devoRTRefl[0] = 1.0f;
 		}
 
 		Vk_Depth_Range depthRange = tess.depthRange;
@@ -3149,6 +3220,16 @@ void RB_StageIteratorGeneric( void )
 
 		// create draw item
 		{
+			// DevoJK soft sprites: a stage with fewer than three textures has the third one's
+			// place free; there it finds the solid world's depth when it is an effect sprite
+			// in a view that has it (see RB_DevoSoftSprites), and a small white image
+			// otherwise - the shader looks at the image's size (gen_frag)
+			if ( pStage->numTexBundles < 3 && !is_refraction ) {
+				const qboolean soft = ( !backEnd.isGlowPass && backEnd.currentEntity && backEnd.currentEntity->e.reType == RT_SPRITE
+					&& ( pStage->stateBits & GLS_SRCBLEND_BITS ) && RB_DevoSoftSprites() ) ? qtrue : qfalse;
+				vk_update_descriptor( VK_DESC_TEXTURE2, soft ? vk.depth.soft.descriptor : tr.whiteImage->descriptor_set );
+			}
+
 			DrawItem item = {};
 			item.pipeline = pipeline;
 			item.pipeline_layout = vk.pipeline_layout;
@@ -3156,6 +3237,13 @@ void RB_StageIteratorGeneric( void )
 			item.polygonOffset = tess.shader->polygonOffset;
 			item.identifier = 23;
 			item.reset_uniform = qtrue;
+			// DevoJK: flowing water blurs along its flow
+			if ( !is_refraction ) {
+				const float seconds = vk_devo_motion_time();
+				if ( seconds > 0.0f )
+					for ( int tb = 0; tb < pStage->numTexBundles && tb < NUM_TEXTURE_BUNDLES; tb++ )
+						vk_devo_texture_flow( &pStage->bundle[tb], seconds, &item.devoFlow[tb * 2] );
+			}
 
 			{
 				if ( fogCollapse ) {
