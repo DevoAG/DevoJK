@@ -23,6 +23,10 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
   * **Guess Lights** follows the size of each room and the original's brightness, softer and with deeper corners. It's for maps that come out too dark, not for every map.
 * **No forced rebake:** bake version 57, as in 0.1.58. Old bakes keep working; rebake a map (EQ recommended) to get the bake improvements above.
 
+![Light only and final picture, side by side](docs/gallery/v0160_02.gif)
+
+![](docs/gallery/v0160_01.jpg)
+
 ## 0.1.59 (hotfix)
 * **Reflections on players and NPCs:** their cubemap reflection is no longer dimmed a second time by the light they stand in. The cubemap nearest to them already holds the light of their room, so in dim rooms they looked dull. Weapons, items and map models keep their reflections as they were.
 * **No rebake needed:** bake version 57, as in 0.1.58.
