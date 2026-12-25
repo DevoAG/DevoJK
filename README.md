@@ -27,6 +27,8 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 
 ![](docs/gallery/v0160_01.jpg)
 
+![](docs/gallery/v0160_03.jpg)
+
 ## 0.1.59 (hotfix)
 * **Reflections on players and NPCs:** their cubemap reflection is no longer dimmed a second time by the light they stand in. The cubemap nearest to them already holds the light of their room, so in dim rooms they looked dull. Weapons, items and map models keep their reflections as they were.
 * **No rebake needed:** bake version 57, as in 0.1.58.
