@@ -2591,6 +2591,53 @@ static bool gi_shader_takes_lightmap( const char *shaderName ) {
 }
 
 /*
+Does a map wall lit per vertex get a lightmap? The rule: every brush face the original
+compile lit per vertex gets one - the compile does that when it runs short of lightmap
+room, or for a shader drawn with its vertex light - unless its shader says it takes no
+lightmap (q3map_nolightmap, surfaceparm nolightmap) or isn't lit at all (a picture
+drawn as it is, a glow). So: no script, or a script with a lightmap stage the texture
+is blended onto (gi_shader_takes_lightmap), or a script whose first stage is a solid
+picture lit by its vertices (rgbGen vertex / exactVertex / lightingDiffuse: the game
+puts a lightmap under it then, see FinishShader).
+*/
+static bool gi_shader_wall_takes_lightmap( const char *shaderName ) {
+	const char *p = R_DevoGI_FindShaderText( shaderName );
+	if ( !p )
+		return true;
+	if ( gi_shader_takes_lightmap( shaderName ) )
+		return true;
+	while ( *p && *p != '{' )
+		p++;
+	int depth = 0, stage = 0;
+	bool vertexLit = false, blended = false, noLightmap = false;
+	for ( const char *c = p; *c; c++ ) {
+		if ( *c == '{' ) {
+			if ( ++depth == 2 )
+				stage++;
+		} else if ( *c == '}' ) {
+			if ( --depth <= 0 )
+				break;
+		} else if ( ( *c == 'n' || *c == 'N' ) && !Q_stricmpn( c, "nolightmap", 10 ) ) {
+			noLightmap = true;
+		} else if ( depth == 2 && stage == 1 ) {
+			// the first stage only
+			if ( ( *c == 'r' || *c == 'R' ) && !Q_stricmpn( c, "rgbgen", 6 ) ) {
+				const char *v = c + 6;
+				while ( *v == ' ' || *v == '\t' )
+					v++;
+				vertexLit = !Q_stricmpn( v, "vertex", 6 ) || !Q_stricmpn( v, "exactvertex", 11 )
+					|| !Q_stricmpn( v, "lightingdiffuse", 15 );
+			} else if ( ( ( *c == 'b' || *c == 'B' ) && !Q_stricmpn( c, "blendfunc", 9 ) )
+				|| ( ( *c == 'a' || *c == 'A' ) && !Q_stricmpn( c, "alphafunc", 9 ) )
+				|| ( ( *c == 'g' || *c == 'G' ) && !Q_stricmpn( c, "glow", 4 ) ) ) {
+				blended = true;
+			}
+		}
+	}
+	return vertexLit && !blended && !noLightmap;
+}
+
+/*
 How much of a piece's 2D layout do its triangles cover twice? 0 when nothing (or
 next to nothing) does, else the share of covered cells covered twice. It happens with
 mirrored UVs, a triangle folded back over its neighbours, parts sharing a patch of
@@ -2695,6 +2742,7 @@ static int gi_model_layout( giScene &scene, const byte *fileBase, const dheader_
 
 	// which shaders can take a lightmap, and the size of their texture (for the resolution)
 	std::vector<char> shaderOk( Q_max( 1, numShaders ), 0 ), shaderChecked( Q_max( 1, numShaders ), 0 );
+	std::vector<char> wallOk( Q_max( 1, numShaders ), 0 );	// (the walls' own rule, gi_shader_wall_takes_lightmap)
 	std::vector<int> texW( Q_max( 1, numShaders ), 0 ), texH( Q_max( 1, numShaders ), 0 );
 	auto checkShader = [&]( int i ) {
 		if ( shaderChecked[i] )
@@ -2702,9 +2750,10 @@ static int gi_model_layout( giScene &scene, const byte *fileBase, const dheader_
 		shaderChecked[i] = 1;
 		const unsigned sf = (unsigned)LittleLong( shaders[i].surfaceFlags );
 		const unsigned cf = (unsigned)LittleLong( shaders[i].contentFlags );
-		shaderOk[i] = !( sf & ( SURF_SKY | SURF_NODRAW ) ) && !( cf & ( CONTENTS_TRANSLUCENT | CONTENTS_FOG ) )
-			&& gi_shader_takes_lightmap( shaders[i].shader );
-		if ( !shaderOk[i] )
+		const bool clear = !( sf & ( SURF_SKY | SURF_NODRAW ) ) && !( cf & ( CONTENTS_TRANSLUCENT | CONTENTS_FOG ) );
+		shaderOk[i] = clear && gi_shader_takes_lightmap( shaders[i].shader );
+		wallOk[i] = clear && gi_shader_wall_takes_lightmap( shaders[i].shader );
+		if ( !shaderOk[i] && !wallOk[i] )
 			return;
 		char tex[MAX_QPATH];
 		gi_shader_texture( shaders[i].shader, tex, sizeof( tex ) );
@@ -2743,7 +2792,7 @@ static int gi_model_layout( giScene &scene, const byte *fileBase, const dheader_
 		if ( sh < 0 || sh >= numShaders )
 			continue;
 		checkShader( sh );
-		if ( !shaderOk[sh] )
+		if ( wall ? !wallOk[sh] : !shaderOk[sh] )
 			continue;
 		const int fv = LittleLong( ds.firstVert ), nv = LittleLong( ds.numVerts );
 		const int fi = LittleLong( ds.firstIndex ), ni = LittleLong( ds.numIndexes );

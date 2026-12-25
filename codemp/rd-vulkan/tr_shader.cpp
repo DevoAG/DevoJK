@@ -4882,6 +4882,57 @@ shader_t *FinishShader( void )
 		shader.sort = SS_DECAL;
 	}
 
+	/*
+	DevoJK: a map surface the bake gave a lightmap while its shader knows only the light
+	in its corners. Some original maps light whole walls per vertex - the compile ran
+	short of lightmap room, or the shader asks for "rgbGen vertex" - so a tall wall shows
+	the dim light of its floor and ceiling corners, flat. DevoGI bakes those walls a
+	lightmap of their own (gi_shader_takes_lightmap), but a shader without a lightmap
+	stage would throw it away (see "has lightmap but no lightmap stage" below). So when
+	the first stage is a solid picture lit by its vertices, a lightmap stage goes under
+	it and the picture is multiplied onto it, as a plain texture's default shader does.
+	Shaders that say they take no lightmap never get one from the bake, so they stay as
+	they are; so does anything blended, glowing or see-through.
+	*/
+	if ( shader.lightmapIndex[0] >= 0 && shader.lightmapIndex[0] < tr.numLightmaps && stages[0].active
+		&& !stages[MAX_SHADER_STAGES - 1].active ) {
+		bool anyLightmap = false;
+		for ( i = 0; i < MAX_SHADER_STAGES; i++ )
+			if ( stages[i].active && stages[i].bundle[0].isLightmap )
+				anyLightmap = true;
+		const colorGen_t first = stages[0].bundle[0].rgbGen;
+		const bool vertexLit = first == CGEN_VERTEX || first == CGEN_EXACT_VERTEX
+			|| first == CGEN_LIGHTING_DIFFUSE || first == CGEN_LIGHTING_DIFFUSE_ENTITY;
+		const bool solid = !( stages[0].stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_ATEST_BITS ) );
+		if ( !anyLightmap && vertexLit && solid && !stages[0].glow ) {
+			memmove( &stages[1], &stages[0], sizeof( shaderStage_t ) * ( MAX_SHADER_STAGES - 1 ) );
+			shaderStage_t &lm = stages[0];
+			memset( &lm, 0, sizeof( lm ) );
+			lm.active = qtrue;
+			lm.bundle[0].texMods = texMods[MAX_SHADER_STAGES - 1];	// (that slot was free)
+			lm.bundle[0].mGLFogColorOverride = GLFOGOVERRIDE_NONE;
+			lm.bundle[0].image[0] = tr.lightmaps[shader.lightmapIndex[0]];
+			lm.bundle[0].isLightmap = qtrue;
+#ifdef HDR_DELUXE_LIGHTMAP
+			if ( r_deluxeMapping->integer && tr.worldDeluxeMapping )
+				lm.bundle[0].deluxeMap = tr.deluxemaps[shader.lightmapIndex[0]];
+#endif
+			lm.bundle[0].rgbGen = CGEN_IDENTITY;	// (lightmaps are scaled on creation)
+			lm.stateBits = GLS_DEFAULT;
+#ifdef USE_VK_PBR
+			VectorSet4( lm.normalScale, 0.0f, 0.0f, 0.0f, 0.0f );
+			lm.specularScale[0] = lm.specularScale[1] = lm.specularScale[2] = r_baseSpecular->value;
+			lm.specularScale[3] = 0.99f;
+#endif
+			// the picture: multiplied onto the light, its depth already written by the light
+			shaderStage_t &pic = stages[1];
+			pic.bundle[0].rgbGen = CGEN_IDENTITY;
+			pic.bundle[0].alphaGen = AGEN_SKIP;
+			pic.stateBits &= ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK_TRUE );
+			pic.stateBits |= GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO;
+		}
+	}
+
 	//
 	// set lightmap stage
 	//
