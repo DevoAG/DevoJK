@@ -7,9 +7,23 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 
 > **Guess Lights?** Since lighting in games was not yet the highest form of art back in 2003, many of the original medium and large maps had rather dull and flat lighting. With this in mind, we don't recommend enabling the **Guess Lights** feature (**Guess missing lights** in Precompile Shaders, `r_devoGI_guessLights` in the game) on every map. If a map is too dark for you to play comfortably, this feature will be useful. Otherwise, it's best to leave it off for better contrast and interplay of light and shadow. See [Should I use Guess Lights?](MANUAL.md#should-i-use-guess-lights)
 
-> **Status:** 0.1.59 (hotfix). Things may still change; feedback is very welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
+> **Status:** 0.1.60. Things may still change; feedback is very welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
 
-## What's new in 0.1.59 (hotfix)
+## What's new in 0.1.60
+* **Real water** (`r_devoWater`, on by default): lakes, pools and rivers get moving waves and a calm drifting current, mirror the room and the sky, show the floor through them and deepen in colour with depth. Each keeps a light tint of the map's own water texture. Along the shore the water fades out softly and an animated foam gathers. Under water the view is tinted and slightly blurred. Waterfalls fade out at their edges.
+* **Map models in reflections:** trees, rocks, statues and the distant scenery of a map's sky box now show up in ray-traced reflections and in cubemaps. Water, smoke and other soft effects also fade at map models, not only at walls.
+* **Soft edges for every effect:** beams, lines, electricity and falling water fade where they meet floors and walls, like smoke and fire already did.
+* **Rim light** (`r_devoRimLight`, 0.5): a soft bright edge on everything seen at a grazing angle, in the colour of the light there.
+* **New defaults:** deeper parallax relief (`r_baseParallax` 0.1), sharp sun shadows up to 2048 units away (`r_devoGI_sunShadowRange`), live light detail up to 2048 units (`r_devoGI_liveRange`).
+* **Fixed:** fog on moving brushes (rotating parts) was drawn at the wrong place.
+* **Better bakes** (with a rebake of the map):
+  * Map walls that the original compile lit only at their corners now get a full baked lightmap. Shaders that ask for no lightmap stay as they are.
+  * Models placed by the game (pillars, trees, ferns) throw baked shadows, with holes where their leaves have them.
+  * Moving brushes are lit where they stand, no longer black on one side.
+  * **Guess Lights** follows the size of each room and the original's brightness, softer and with deeper corners. It's for maps that come out too dark, not for every map.
+* **No forced rebake:** bake version 57, as in 0.1.58. Old bakes keep working; rebake a map (EQ recommended) to get the bake improvements above.
+
+## 0.1.59 (hotfix)
 * **Reflections on players and NPCs:** their cubemap reflection is no longer dimmed a second time by the light they stand in. The cubemap nearest to them already holds the light of their room, so in dim rooms they looked dull. Weapons, items and map models keep their reflections as they were.
 * **No rebake needed:** bake version 57, as in 0.1.58.
 

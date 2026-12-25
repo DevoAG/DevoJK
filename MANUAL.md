@@ -151,6 +151,16 @@ Fast effects (sparks, debris, dust and other particles) and flowing water blur t
 * **Soft sprites** `r_devoSoftSprites` (1): smoke, fire and glows fade out where they meet a floor or a wall, instead of cutting into it with a hard line. Takes effect after a vid_restart.
 * **Lit smoke** `r_devoSmokeLight` (1): smoke and dust puffs are lit like round balls by the map's light, the sun and nearby lights, so they are darker on their shadowed side and dark in dark rooms. 0 draws them flat, as before.
 
+## Water
+
+* **Real water** `r_devoWater` (1, DJK page, needs Apply): lakes, pools and rivers get moving waves and a calm drifting current, mirror the room and the sky (map models and the distant scenery included), show the floor through them and deepen in colour with depth. Each keeps a light tint of the map's own water texture. Along the shore the water fades out and a soft, animated foam gathers. 0 draws the map's own water.
+* **Under water** the view is tinted in the water's colour and slightly blurred.
+* Waterfalls keep their own texture and fade out softly at their edges.
+
+## Rim light
+
+* **Rim light** `r_devoRimLight` (0.5, DJK page): a soft bright edge on everything seen at a grazing angle (players, walls, floors), in the colour of the light there and strongest with light behind it. 0 turns it off, up to 2.
+
 ## Reflections
 
 On the DevoGI page, above motion blur.
@@ -225,6 +235,9 @@ For the console or an autoexec.
 | `r_devoGI_liveRange` | 2048 | How far the live light keeps its detail, in game units; 0 = as far as the sharp sun shadows |
 | `r_devoSoftSprites` | 1 | Smoke, fire and glows fade where they meet floors and walls (vid_restart) |
 | `r_devoSmokeLight` | 1 | Smoke and dust lit as round balls; 0 = flat |
+| `r_devoWater` | 1 | Real water: waves, mirror, see-through floor, shore foam (vid_restart) |
+| `r_devoRimLight` | 0.5 | Soft bright edge at grazing angles, 0 to 2 |
+| `r_baseParallax` | 0.1 | Depth of the parallax relief on textures (vid_restart) |
 | `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |
 | `r_devoDepthPrepass` | 1 | Draw the map's depth first, so each pixel is lit only once (same picture, faster) |
