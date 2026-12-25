@@ -773,3 +773,132 @@ srfGridMesh_t *R_GridInsertRow( srfGridMesh_t *grid, int row, int column, vec3_t
 	VectorCopy(lodOrigin, grid->lodOrigin);
 	return grid;
 }
+
+/*
+===============
+R_GridDevoFade
+
+DevoJK: falling water fades out at its edges (see R_DevoFallFade in tr_bsp). A row of
+points is put a set distance in from each edge that is to fade - measured along the grid
+at every row, so the fade is equally wide all the way along, however big the grid's cells
+are - and the edge's own points get no opacity (their vertex alpha). The surface's layers
+take their opacity from the vertex alpha (see R_DevoFallShader), so the water thins out
+over that distance to nothing at the edge.
+
+fade[]: the first column, the last column, the first row, the last row.
+===============
+*/
+static void R_DevoLerpVert( const srfVert_t *a, const srfVert_t *b, float t, srfVert_t *out )
+{
+	int k;
+	*out = *a;
+	for ( k = 0; k < 3; k++ ) {
+		out->xyz[k] = a->xyz[k] + ( b->xyz[k] - a->xyz[k] ) * t;
+		out->normal[k] = a->normal[k] + ( b->normal[k] - a->normal[k] ) * t;
+	}
+	VectorNormalize( out->normal );
+	for ( k = 0; k < 2; k++ )
+		out->st[k] = a->st[k] + ( b->st[k] - a->st[k] ) * t;
+#ifdef USE_VK_PBR
+	for ( k = 0; k < 4; k++ ) {
+		out->qtangent[k] = a->qtangent[k] + ( b->qtangent[k] - a->qtangent[k] ) * t;
+		out->lightdir[k] = a->lightdir[k] + ( b->lightdir[k] - a->lightdir[k] ) * t;
+	}
+#endif
+	for ( k = 0; k < MAXLIGHTMAPS; k++ ) {
+		out->lightmap[k][0] = a->lightmap[k][0] + ( b->lightmap[k][0] - a->lightmap[k][0] ) * t;
+		out->lightmap[k][1] = a->lightmap[k][1] + ( b->lightmap[k][1] - a->lightmap[k][1] ) * t;
+		for ( int c = 0; c < 4; c++ )
+			out->color[k][c] = (byte)( a->color[k][c] + ( b->color[k][c] - a->color[k][c] ) * t + 0.5f );
+	}
+}
+
+srfGridMesh_t *R_GridDevoFade( srfGridMesh_t *grid, const qboolean fade[4], float distance )
+{
+	static srfVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE], tmp[MAX_GRID_SIZE][MAX_GRID_SIZE];
+	float errorTable[2][MAX_GRID_SIZE], newError[2][MAX_GRID_SIZE];
+	int width = grid->width, height = grid->height;
+	int i, j, k;
+
+	if ( width < 2 || height < 2 )
+		return grid;
+	for ( j = 0; j < height; j++ )
+		for ( i = 0; i < width; i++ )
+			ctrl[j][i] = grid->verts[j * width + i];
+	for ( i = 0; i < width; i++ )
+		errorTable[0][i] = grid->widthLodError[i];
+	for ( j = 0; j < height; j++ )
+		errorTable[1][j] = grid->heightLodError[j];
+
+	// the new columns: one after the first, one before the last (each row its own share
+	// of the way, so the distance is the same everywhere)
+	for ( int side = 0; side < 2; side++ ) {
+		if ( !fade[side] || width + 1 > MAX_GRID_SIZE )
+			continue;
+		const int edge = side == 0 ? 0 : width - 1, next = side == 0 ? 1 : width - 2;
+		const int at = side == 0 ? 1 : width - 1;	// where the new column goes
+		for ( j = 0; j < height; j++ ) {
+			vec3_t d;
+			VectorSubtract( ctrl[j][next].xyz, ctrl[j][edge].xyz, d );
+			const float len = VectorLength( d );
+			const float t = len > 0.001f ? Q_min( distance / len, 0.45f ) : 0.45f;
+			for ( k = 0; k < width + 1; k++ )
+				tmp[j][k] = k < at ? ctrl[j][k] : k == at ? ctrl[j][k] : ctrl[j][k - 1];
+			R_DevoLerpVert( &ctrl[j][edge], &ctrl[j][next], t, &tmp[j][at] );
+		}
+		for ( k = 0; k < width + 1; k++ )
+			newError[0][k] = k < at ? errorTable[0][k] : k == at ? -1.0f : errorTable[0][k - 1];
+		width++;
+		for ( j = 0; j < height; j++ )
+			for ( k = 0; k < width; k++ )
+				ctrl[j][k] = tmp[j][k];
+		for ( k = 0; k < width; k++ )
+			errorTable[0][k] = newError[0][k];
+	}
+	// and the new rows, the same way along each column
+	for ( int side = 0; side < 2; side++ ) {
+		if ( !fade[2 + side] || height + 1 > MAX_GRID_SIZE )
+			continue;
+		const int edge = side == 0 ? 0 : height - 1, next = side == 0 ? 1 : height - 2;
+		const int at = side == 0 ? 1 : height - 1;
+		for ( i = 0; i < width; i++ ) {
+			vec3_t d;
+			VectorSubtract( ctrl[next][i].xyz, ctrl[edge][i].xyz, d );
+			const float len = VectorLength( d );
+			const float t = len > 0.001f ? Q_min( distance / len, 0.45f ) : 0.45f;
+			for ( k = 0; k < height + 1; k++ )
+				tmp[k][i] = k < at ? ctrl[k][i] : k == at ? ctrl[k][i] : ctrl[k - 1][i];
+			R_DevoLerpVert( &ctrl[edge][i], &ctrl[next][i], t, &tmp[at][i] );
+		}
+		for ( k = 0; k < height + 1; k++ )
+			newError[1][k] = k < at ? errorTable[1][k] : k == at ? -1.0f : errorTable[1][k - 1];
+		height++;
+		for ( k = 0; k < height; k++ )
+			for ( i = 0; i < width; i++ )
+				ctrl[k][i] = tmp[k][i];
+		for ( k = 0; k < height; k++ )
+			errorTable[1][k] = newError[1][k];
+	}
+
+	// opacity: none on a fading edge, full everywhere else
+	for ( j = 0; j < height; j++ ) {
+		for ( i = 0; i < width; i++ ) {
+			const bool rim = ( fade[0] && i == 0 ) || ( fade[1] && i == width - 1 )
+				|| ( fade[2] && j == 0 ) || ( fade[3] && j == height - 1 );
+			for ( k = 0; k < MAXLIGHTMAPS; k++ )
+				ctrl[j][i].color[k][3] = rim ? 0 : 255;
+		}
+	}
+
+	vec3_t lodOrigin;
+	const float lodRadius = grid->lodRadius;
+	const int lodFixed = grid->lodFixed, lodStitched = grid->lodStitched;
+	VectorCopy( grid->lodOrigin, lodOrigin );
+	R_FreeSurfaceGridMesh( grid );
+	grid = R_CreateSurfaceGridMesh( width, height, ctrl, errorTable );
+	grid->lodRadius = lodRadius;
+	grid->lodFixed = lodFixed;
+	grid->lodStitched = lodStitched;
+	VectorCopy( lodOrigin, grid->lodOrigin );
+	return grid;
+}

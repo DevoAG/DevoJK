@@ -293,29 +293,19 @@ with the eye depth already extracted. Leaves the blend pass open again for whate
 view draws next.
 */
 /*
-How long the shutter stands open, in seconds, for what moves by itself in the picture being
-drawn: effect sprites and flowing water. 0 = draw them sharp. The blur pass below can't do
-those: it works from the depth image, where see-through things don't appear and water lies
-still. So they are blurred while they are drawn - a sprite as several fainter copies along
-its way (RB_DevoMotionCopies), water by sampling its texture along its flow (gen_frag's
-DevoFlowing) - as strongly as characters are (r_motionBlurCharacters).
+How long the shutter stands open for what moves by itself in the picture being drawn:
+effect sprites and flowing water. Always 0 now: they are drawn sharp, as in the original
+game. Their own blur (a sprite as several fainter copies along its way, RB_DevoMotionCopies;
+water by sampling its texture along its flow, gen_frag's DevoFlowing) made sparks and spray
+look smeared and water look washed out. Motion blur stays for players, NPCs and the view.
 */
 float vk_devo_motion_time( void )
 {
-	if ( !vk.motionBlurActive || backEnd.projection2D || backEnd.viewParms.devoShadow || backEnd.viewParms.targetCube != nullptr
-		|| ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
-		return 0.0f;
-	return Com_Clamp( 0.0f, 100.0f, r_motionBlurShutter->value ) * 0.001f * Com_Clamp( 0.0f, 6.0f, r_motionBlurCharacters->value );
+	return 0.0f;
 }
 
-void vk_motion_blur( void )
+static void MB_Blur( void )
 {
-	if ( !vk.motionBlurActive ) {
-		// (the depth extraction and the reflections bound their own pipelines)
-		if ( vk.rtreflActive )
-			MB_RestoreState();
-		return;
-	}
 
 	float clip[16];
 	MB_CurrentClip( clip );
@@ -413,6 +403,100 @@ void vk_motion_blur( void )
 
 	MB_RestoreState();
 	vk_devo_profile_mark( profPrev );
+}
+
+/*
+DevoJK: the view under water (underwater.frag). With the eye in water, the frame is drawn
+once more through a full-screen pass that colours each pixel by the water between it and
+the eye and softens it very slightly, into the motion blur's result image, and copied back
+into the main colour buffer - the HUD comes after, so it stays clear. About the cost of
+two full-screen copies, only while under water.
+
+The water's colour: the map's own fog colour where the eye is inside a water fog volume
+(murky green swamps stay green), otherwise clear water's - the colour clear water scatters
+back (the same numbers as the surface's, see the water in gen_frag). The light it loses on
+the way is half the surface's: a pool seen from inside would otherwise close in after a
+few metres, too soon to play in.
+*/
+static void vk_underwater( void )
+{
+	if ( !( backEnd.refdef.viewContents & CONTENTS_WATER ) || !r_devoWater->integer || !vk.depth.extract.enabled
+		|| ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
+		return;
+
+	// clear water: absorbed + scattered per unit, and the colour it scatters back
+	static const vec3_t absorb = { 0.030f, 0.0065f, 0.0042f };
+	static const vec3_t scatter = { 0.0020f, 0.0030f, 0.0032f };
+	vec3_t colour;
+	for ( int i = 0; i < 3; i++ )
+		colour[i] = scatter[i] / ( absorb[i] + scatter[i] );
+
+	// inside a fog volume of the map's own: its colour instead (the eye is where the fog is)
+	if ( tr.world ) {
+		for ( int f = 1; f < tr.world->numfogs; f++ ) {
+			const fog_t *fog = &tr.world->fogs[f];
+			const vec3_t *b = fog->bounds;
+			const float *o = backEnd.refdef.vieworg;
+			if ( o[0] >= b[0][0] && o[0] <= b[1][0] && o[1] >= b[0][1] && o[1] <= b[1][1] && o[2] >= b[0][2] && o[2] <= b[1][2] ) {
+				VectorCopy( fog->color, colour );
+				break;
+			}
+		}
+	}
+	const float top = Q_max( colour[0], Q_max( colour[1], colour[2] ) );
+	if ( top < 1e-4f )
+		return;
+	VectorScale( colour, 1.0f / top, colour );
+
+	vkMotionBlur_t push;
+	Com_Memset( &push, 0, sizeof( push ) );
+	for ( int i = 0; i < 3; i++ ) {
+		push.strength[i] = 0.5f * ( absorb[i] + scatter[i] );
+		push.params[i] = colour[i];
+	}
+	push.params[3] = 0.55f;
+
+	const int profPrev = vk_devo_profile_category();
+	vk_devo_profile_mark( DEVO_PROF_POST );
+
+	const uint32_t width = glConfig.vidWidth;
+	const uint32_t height = glConfig.vidHeight;
+	VkDescriptorSet sets[4];
+
+	vk_end_render_pass();	// the blend pass
+
+	MB_BeginPass( &vk.render_pass.motionBlur.result, vk.motionBlur.result.framebuffer, width, height );
+	// (the layout has four image sets; the shader reads the colour and the depth)
+	sets[0] = sets[1] = sets[2] = vk.color_descriptor;
+	sets[3] = vk.depth.extract.descriptor;
+	MB_Draw( vk.motionBlur.underwater_pipeline, sets, 4, &push );
+	vk_end_render_pass();
+
+	vk_begin_post_blend_render_pass( vk.render_pass.postfx.blend.handle, qfalse );
+	vk_set_viewport_scissor( width, height );
+	sets[0] = vk.motionBlur.result.descriptor;
+	MB_Draw( vk.motionBlur.copy_pipeline, sets, 1, &push );
+
+	MB_RestoreState();
+	vk_devo_profile_mark( profPrev );
+}
+
+void vk_motion_blur( void )
+{
+	if ( !vk.motionBlurActive ) {
+		// (the depth extraction and the reflections bound their own pipelines)
+		if ( vk.rtreflActive )
+			MB_RestoreState();
+		return;
+	}
+
+	// (the images also exist for the underwater view: the blur only when it is switched on)
+	if ( r_motionBlur->integer || R_DevoFullRender_Active() )
+		MB_Blur();
+	else if ( vk.rtreflActive )
+		MB_RestoreState();
+
+	vk_underwater();
 }
 
 /*

@@ -2198,6 +2198,79 @@ static void R_StitchAllPatches( world_t &worldData ) {
 }
 
 /*
+DevoJK: falling water fades out at its edges (see R_GridDevoFade and R_DevoFallShader).
+A fall is often built of several patches side by side; where one meets the next it is
+not an edge and must not fade, or a thin see-through seam would run down the water.
+An edge counts as shared when all its points lie on the edge of another falling-water
+patch.
+*/
+#define DEVO_FALL_FADE	48.0f	// how far in from the edge the water is fully there, in units
+
+static bool R_DevoGridEdgePoint( const srfGridMesh_t *g, int e, int n, vec3_t out )
+{
+	const int count = e < 2 ? g->height : g->width;
+	if ( n >= count )
+		return false;
+	const int i = e == 0 ? 0 : e == 1 ? g->width - 1 : n;
+	const int j = e < 2 ? n : e == 2 ? 0 : g->height - 1;
+	if ( e < 2 ) {
+		VectorCopy( g->verts[n * g->width + i].xyz, out );
+	} else {
+		VectorCopy( g->verts[j * g->width + n].xyz, out );
+	}
+	return true;
+}
+
+static bool R_DevoOnGridEdge( const srfGridMesh_t *g, const vec3_t p )
+{
+	for ( int e = 0; e < 4; e++ ) {
+		vec3_t a, b;
+		for ( int n = 0; R_DevoGridEdgePoint( g, e, n + 1, b ); n++ ) {
+			R_DevoGridEdgePoint( g, e, n, a );
+			// near the segment a-b
+			vec3_t ab, ap;
+			VectorSubtract( b, a, ab );
+			VectorSubtract( p, a, ap );
+			const float len2 = DotProduct( ab, ab );
+			const float t = len2 > 0.0f ? Com_Clamp( 0.0f, 1.0f, DotProduct( ap, ab ) / len2 ) : 0.0f;
+			vec3_t c;
+			VectorMA( a, t, ab, c );
+			if ( Distance( c, p ) < 1.0f )
+				return true;
+		}
+	}
+	return false;
+}
+
+static void R_DevoFallFade( world_t &worldData )
+{
+	std::vector<int> falls;
+	for ( int i = 0; i < worldData.numsurfaces; i++ ) {
+		const msurface_t &surf = worldData.surfaces[i];
+		if ( surf.shader && surf.shader->devoFallFade && *surf.data == SF_GRID )
+			falls.push_back( i );
+	}
+	for ( size_t f = 0; f < falls.size(); f++ ) {
+		srfGridMesh_t *g = (srfGridMesh_t *)worldData.surfaces[falls[f]].data;
+		qboolean fade[4];
+		for ( int e = 0; e < 4; e++ ) {
+			bool shared = false;
+			for ( size_t o = 0; o < falls.size() && !shared; o++ ) {
+				if ( o == f )
+					continue;
+				const srfGridMesh_t *other = (const srfGridMesh_t *)worldData.surfaces[falls[o]].data;
+				shared = true;
+				vec3_t p;
+				for ( int n = 0; R_DevoGridEdgePoint( g, e, n, p ) && shared; n++ )
+					shared = R_DevoOnGridEdge( other, p );
+			}
+			fade[e] = shared ? qfalse : qtrue;
+		}
+		worldData.surfaces[falls[f]].data = (surfaceType_t *)R_GridDevoFade( g, fade, DEVO_FALL_FADE );
+	}
+}
+
+/*
 ===============
 R_MovePatchSurfacesToHunk
 ===============
@@ -2310,6 +2383,8 @@ static	void R_LoadSurfaces( const lump_t *surfs, const lump_t *verts, const lump
 	}
 
 	R_FixSharedVertexLodError(worldData);
+
+	R_DevoFallFade( worldData );
 
 	if ( r_patchStitching->integer ) {
 		R_MovePatchSurfacesToHunk( worldData );
@@ -2906,6 +2981,116 @@ qboolean R_GetEntityToken( char *buffer, int size ) {
 	}
 }
 
+/*
+DevoJK: the map's still models. Rocks, trees and wrecks are mostly misc_model_static:
+MD3s the game places itself, from the map's entities, and hands to the renderer only
+while they lie in the player's view. And a sky portal's distant scenery - the mountains
+around Yavin's temple - is often a model as well, a misc_model_breakable inside the box,
+which the game shows only in the box's own view. The ray-traced reflections are built
+when the map loads and the cubemaps are photographed then too, before the game has
+handed over any of them: rocks, trees and mountains were missing from every reflection.
+So they are read here from the map's entities, the way the game reads them, once per map.
+A model counts as the box's when it lies in the box's view (the game's own test,
+G_PortalifyEntities, without the trace).
+*/
+static std::vector<devoMapModel_t>	devoMapModels;
+static const char					*devoMapModelsOf;	// the entity text they were read from
+
+static void R_DevoReadMapModels( void )
+{
+	devoMapModels.clear();
+	devoMapModelsOf = s_worldData.entityString;
+	if ( !s_worldData.entityString )
+		return;
+
+	struct pending_t { char cls[64], model[MAX_QPATH]; vec3_t origin, angles, scale; };
+	std::vector<pending_t> found;
+	qboolean havePortal = qfalse;
+	vec3_t portal = { 0, 0, 0 };
+	char token[MAX_TOKEN_CHARS], key[MAX_TOKEN_CHARS];
+
+	R_GetEntityToken( token, -1 );
+	while ( R_GetEntityToken( token, sizeof( token ) ) && token[0] == '{' ) {
+		pending_t p;
+		Com_Memset( &p, 0, sizeof( p ) );
+		VectorSet( p.scale, 1, 1, 1 );
+		qboolean haveAngles = qfalse, haveVec = qfalse;
+		float angle = 0.0f, scale = 1.0f;
+		qboolean haveAngle = qfalse, haveScale = qfalse;
+		while ( R_GetEntityToken( key, sizeof( key ) ) && key[0] != '}' ) {
+			if ( !R_GetEntityToken( token, sizeof( token ) ) )
+				break;
+			if ( !Q_stricmp( key, "classname" ) )
+				Q_strncpyz( p.cls, token, sizeof( p.cls ) );
+			else if ( !Q_stricmp( key, "model" ) )
+				Q_strncpyz( p.model, token, sizeof( p.model ) );
+			else if ( !Q_stricmp( key, "origin" ) )
+				sscanf( token, "%f %f %f", &p.origin[0], &p.origin[1], &p.origin[2] );
+			else if ( !Q_stricmp( key, "angles" ) ) {
+				sscanf( token, "%f %f %f", &p.angles[0], &p.angles[1], &p.angles[2] );
+				haveAngles = qtrue;
+			} else if ( !Q_stricmp( key, "angle" ) ) {
+				angle = atof( token );
+				haveAngle = qtrue;
+			} else if ( !Q_stricmp( key, "modelscale_vec" ) ) {
+				sscanf( token, "%f %f %f", &p.scale[0], &p.scale[1], &p.scale[2] );
+				haveVec = qtrue;
+			} else if ( !Q_stricmp( key, "modelscale" ) ) {
+				scale = atof( token );
+				haveScale = qtrue;
+			}
+		}
+		// (as cgame reads them, CG_CreateModelFromSpawnEnt)
+		if ( !haveAngles && haveAngle )
+			p.angles[YAW] = angle;
+		if ( !haveVec && haveScale && scale > 0.0f )
+			VectorSet( p.scale, scale, scale, scale );
+		if ( !Q_stricmp( p.cls, "misc_skyportal" ) ) {
+			havePortal = qtrue;
+			VectorCopy( p.origin, portal );
+		} else if ( ( !Q_stricmp( p.cls, "misc_model_static" ) || !Q_stricmp( p.cls, "misc_model_breakable" ) )
+			&& p.model[0] && COM_CompareExtension( p.model, ".md3" ) ) {
+			found.push_back( p );
+		}
+	}
+
+	for ( const pending_t &p : found ) {
+		const qboolean inBox = havePortal && R_inPVS( portal, p.origin, NULL ) ? qtrue : qfalse;
+		// (a breakable outside the box can be shot to pieces: the game's to show)
+		if ( !Q_stricmp( p.cls, "misc_model_breakable" ) && !inBox )
+			continue;
+		const qhandle_t h = RE_RegisterModel( p.model );
+		const model_t *mod = h ? R_GetModelByHandle( h ) : NULL;
+		if ( !mod || mod->type != MOD_MESH || !mod->data.mdv[0] )
+			continue;
+		devoMapModel_t m;
+		Com_Memset( &m, 0, sizeof( m ) );
+		m.e.reType = RT_MODEL;
+		m.e.hModel = h;
+		m.e.renderfx = RF_NOSHADOW;		// (as cgame gives them)
+		m.e.nonNormalizedAxes = qtrue;
+		VectorCopy( p.origin, m.e.origin );
+		VectorCopy( p.origin, m.e.oldorigin );
+		VectorCopy( p.origin, m.e.lightingOrigin );
+		AnglesToAxis( p.angles, m.e.axis );
+		for ( int i = 0; i < 3; i++ )
+			VectorScale( m.e.axis[i], p.scale[i], m.e.axis[i] );
+		const float big = Q_max( p.scale[0], Q_max( p.scale[1], p.scale[2] ) );
+		m.radius = mod->data.mdv[0]->frames[0].radius * big + VectorLength( mod->data.mdv[0]->frames[0].localOrigin ) * big;
+		m.portal = inBox;
+		devoMapModels.push_back( m );
+	}
+	ri.Printf( PRINT_DEVELOPER, "DevoJK: %d still models for the reflections and cubemaps\n", (int)devoMapModels.size() );
+}
+
+int R_DevoMapModels( const devoMapModel_t **list )
+{
+	if ( devoMapModelsOf != s_worldData.entityString )
+		R_DevoReadMapModels();
+	*list = devoMapModels.empty() ? NULL : devoMapModels.data();
+	return (int)devoMapModels.size();
+}
+
 #ifdef VK_CUBEMAP
 
 #ifndef MAX_SPAWN_VARS
@@ -3384,10 +3569,119 @@ static void R_IssuePendingRenderCommands( void ) {
 	R_IssueRenderCommands( qfalse );
 }
 
+/*
+DevoJK: the map's sky portal, for the cubemaps. Many outdoor maps keep their distant
+scenery - mountains under clouds, a city skyline - in a small box of its own, away from
+the playing area, with a camera point in the middle (misc_skyportal). The game draws that
+box first, from the camera point, and the map over it with its sky left out, so the
+scenery shows wherever the sky would. A misc_skyportal_orient moves the camera point
+along with the player, by its modelscale.
+The cubemaps were photographed with the map's plain sky only, so mountains seen around a
+lake were missing from the reflections in it. Each side is now taken the same two ways,
+each with its still models (R_DevoCubemapModels): the scenery is often one of them.
+*/
+static struct {
+	qboolean	found;
+	vec3_t		origin;		// the box's camera point
+	qboolean	oriented;	// a misc_skyportal_orient: the point follows the eye
+	vec3_t		oriOrigin;
+	float		oriScale;
+} devoSkyPortal;
+
+static void R_DevoFindSkyPortal( void )
+{
+	char spawnVarChars[2048];
+	int numSpawnVars;
+	char *spawnVars[MAX_SPAWN_VARS][2];
+	char reset[4];
+
+	Com_Memset( &devoSkyPortal, 0, sizeof( devoSkyPortal ) );
+	R_GetEntityToken( reset, -1 );
+	while ( R_ParseSpawnVars( spawnVarChars, sizeof( spawnVarChars ), &numSpawnVars, spawnVars ) ) {
+		const char *classname = "";
+		vec3_t origin = { 0, 0, 0 };
+		float scale = 0.0f;
+		for ( int i = 0; i < numSpawnVars; i++ ) {
+			if ( !Q_stricmp( spawnVars[i][0], "classname" ) )
+				classname = spawnVars[i][1];
+			else if ( !Q_stricmp( spawnVars[i][0], "origin" ) )
+				sscanf( spawnVars[i][1], "%f %f %f", &origin[0], &origin[1], &origin[2] );
+			else if ( !Q_stricmp( spawnVars[i][0], "modelscale" ) )
+				scale = atof( spawnVars[i][1] );
+		}
+		if ( !Q_stricmp( classname, "misc_skyportal" ) ) {
+			devoSkyPortal.found = qtrue;
+			VectorCopy( origin, devoSkyPortal.origin );
+		} else if ( !Q_stricmp( classname, "misc_skyportal_orient" ) ) {
+			devoSkyPortal.oriented = qtrue;
+			VectorCopy( origin, devoSkyPortal.oriOrigin );
+			devoSkyPortal.oriScale = scale;
+		}
+	}
+	if ( devoSkyPortal.found )
+		ri.Printf( PRINT_DEVELOPER, "cubemaps: the sky portal's scenery at %.0f %.0f %.0f goes into them\n",
+			devoSkyPortal.origin[0], devoSkyPortal.origin[1], devoSkyPortal.origin[2] );
+}
+
+// the map's still models a cubemap side sees (R_DevoMapModels): the sky portal box's own
+// for its view, the rest for the map's; only those inside the side's square view, so a
+// map with hundreds of them stays within what a frame holds
+static void R_DevoCubemapModels( const refdef_t &refdef, qboolean portal )
+{
+	const devoMapModel_t *list;
+	const int count = R_DevoMapModels( &list );
+	for ( int i = 0; i < count; i++ ) {
+		const devoMapModel_t &m = list[i];
+		if ( m.portal != portal )
+			continue;
+		vec3_t d;
+		VectorSubtract( m.e.origin, refdef.vieworg, d );
+		const float ahead = DotProduct( d, refdef.viewaxis[0] );
+		const float r = m.radius * 1.415f;	// (a 90 degree view: its sides lean 45 degrees)
+		if ( ahead < -m.radius || fabsf( DotProduct( d, refdef.viewaxis[1] ) ) > ahead + r
+			|| fabsf( DotProduct( d, refdef.viewaxis[2] ) ) > ahead + r )
+			continue;
+		RE_AddRefEntityToScene( &m.e );
+	}
+}
+
+// one view of a cubemap side, from 'origin' (refdef: the side's axes and size)
+static void R_RenderCubemapView( refdef_t &refdef, const vec3_t origin, int cubemapIndex, int cubemapSide, qboolean subscene )
+{
+	viewParms_t	parms;
+
+	VectorCopy( origin, refdef.vieworg );
+	if ( !subscene ) {
+		R_DevoCubemapModels( refdef, ( refdef.rdflags & RDF_SKYBOXPORTAL ) ? qtrue : qfalse );
+		RE_BeginScene( &refdef );
+	}
+
+	Com_Memset( &parms, 0, sizeof( parms ) );
+	parms.viewportX = refdef.x;
+	parms.viewportY = refdef.y;
+	parms.viewportWidth = REF_CUBEMAP_SIZE;
+	parms.viewportHeight = REF_CUBEMAP_SIZE;
+	parms.portalView = PV_NONE;
+	parms.fovX = 90;
+	parms.fovY = 90;
+
+	VectorCopy( refdef.vieworg, parms.ori.origin );
+	VectorCopy( refdef.viewaxis[0], parms.ori.axis[0] );
+	VectorCopy( refdef.viewaxis[1], parms.ori.axis[1] );
+	VectorCopy( refdef.viewaxis[2], parms.ori.axis[2] );
+
+	VectorCopy( refdef.vieworg, parms.pvsOrigin );
+
+	parms.targetCube = &tr.cubemaps[cubemapIndex];
+	parms.targetCubeLayer = cubemapSide;
+
+	R_RenderView( &parms );
+	RE_EndScene();
+}
+
 static void R_RenderCubemapSide( int cubemapIndex, int cubemapSide, qboolean subscene, bool bounce )
 {
 	refdef_t refdef;
-	viewParms_t	parms;
 
 	Com_Memset( &refdef, 0, sizeof( refdef) );
 
@@ -3439,30 +3733,25 @@ static void R_RenderCubemapSide( int cubemapIndex, int cubemapSide, qboolean sub
 			break;
 	}
 
-	if ( !subscene )
-		RE_BeginScene( &refdef );
-
-	Com_Memset( &parms, 0, sizeof( parms ) );
-	parms.viewportX = refdef.x;
-	parms.viewportY = refdef.y;
-	parms.viewportWidth = REF_CUBEMAP_SIZE;
-	parms.viewportHeight = REF_CUBEMAP_SIZE;
-	parms.portalView = PV_NONE;
-	parms.fovX = 90;
-	parms.fovY = 90;
-
-	VectorCopy( refdef.vieworg, parms.ori.origin );
-	VectorCopy( refdef.viewaxis[0], parms.ori.axis[0] );
-	VectorCopy( refdef.viewaxis[1], parms.ori.axis[1] );
-	VectorCopy( refdef.viewaxis[2], parms.ori.axis[2] );
-
-	VectorCopy( refdef.vieworg, parms.pvsOrigin );
-
-	parms.targetCube = &tr.cubemaps[cubemapIndex];
-	parms.targetCubeLayer = cubemapSide;
-
-	R_RenderView( &parms );
-	RE_EndScene();
+	// (DevoJK) the sky portal's scenery first, then the map over it without its sky - the
+	// game's own two views, see devoSkyPortal; RDF_DRAWSKYBOX alone on the map's view
+	// keeps the first picture (vk_begin_cubemap_render_pass)
+	vec3_t cubeOrigin;
+	VectorCopy( tr.cubemaps[cubemapIndex].origin, cubeOrigin );
+	if ( devoSkyPortal.found && !subscene ) {
+		refdef_t portal = refdef;
+		vec3_t at;
+		VectorCopy( devoSkyPortal.origin, at );
+		if ( devoSkyPortal.oriented ) {
+			vec3_t dif;
+			VectorSubtract( cubeOrigin, devoSkyPortal.oriOrigin, dif );
+			VectorMA( at, devoSkyPortal.oriScale, dif, at );
+		}
+		portal.rdflags = RDF_SKYBOXPORTAL | RDF_DRAWSKYBOX;
+		R_RenderCubemapView( portal, at, cubemapIndex, cubemapSide, qfalse );
+		refdef.rdflags = RDF_DRAWSKYBOX;
+	}
+	R_RenderCubemapView( refdef, cubeOrigin, cubemapIndex, cubemapSide, subscene );
 }
 
 static void R_RenderAllCubemaps( void )
@@ -3472,6 +3761,7 @@ static void R_RenderAllCubemaps( void )
 
 	// Limit number of Cubemaps per map
 	maxCubemaps = MIN( tr.numCubemaps, 128 );
+	R_DevoFindSkyPortal();
 
 	for ( i = 0; i < maxCubemaps; i++ ) 
 	{

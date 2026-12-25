@@ -235,7 +235,8 @@ STRUCT (
 		// DevoJK: x = 1 for the map's own surfaces, which may use ray-traced reflections
 		// (the shader needs the spot in world space, which a moving model doesn't give);
 		// y = 1 for a stage that blends by its alpha (glass), where a low alpha is see-through;
-		// z = 1 for a Ghoul2 model (players, NPCs)
+		// z = 1 + the rim light's strength for a Ghoul2 model (players, NPCs), minus it for
+		// everything else
 		VEC4				( devoRTRefl )
     , vkUniformGlobal_t )
 

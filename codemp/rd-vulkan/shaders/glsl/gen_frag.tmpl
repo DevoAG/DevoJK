@@ -57,9 +57,10 @@ layout(set = VK_DESC_TEXTURE2, binding = 0) uniform sampler2D texture2;
 #ifdef USE_FOG
 layout(set = VK_DESC_FOG_COLLAPSE, binding = 0) uniform sampler2D fog_texture;
 #endif
-#if !defined(USE_TX2) && !defined(USE_DF) && !defined(PER_PIXEL_LIGHTING)
+#if !defined(USE_TX2) && !defined(USE_DF)
 // DevoJK soft sprites: the solid world's eye distance in the third texture's place (0 = sky)
-// for an effect sprite, a small white image for everything else (see RB_DevoSoftSprites)
+// for an effect sprite and for water, a small white image for everything else (see
+// RB_DevoSoftSprites)
 layout(set = VK_DESC_TEXTURE2, binding = 0) uniform sampler2D devo_soft_depth;
 #endif
 
@@ -128,7 +129,7 @@ layout (constant_id = 2) const float depth_fragment = 0.85;
 #endif
 
 layout (constant_id = 3) const int alpha_to_coverage = 0;
-//layout (constant_id = 4) const int color_mode = 0;
+layout (constant_id = 4) const int devo_soft_blend = 0;	// DevoJK: how this layer is blended, for its soft edges (see vk_pipelines)
 layout (constant_id = 5) const int hw_fog = 0;
 //layout (constant_id = 6) const int abs_light = 0;
 #if defined (USE_TX1) || defined(USE_TX2)
@@ -206,7 +207,7 @@ layout (constant_id = 9) const float identity_color = 1.0;
 	straight sheet like glass.
 
 	And its roughness, pixel by pixel, sets how far apart the samples are: a worn or rough
-	patch of the same floor shows the reflection blurred, not only fainter.
+	spot of the same floor shows the reflection blurred, not only fainter.
 	*/
 	// how strongly the material shapes its reflections: the bend, the roughness blur and
 	// the occlusion below all scale with it, for the rays and the cubemap alike (1 = the
@@ -321,6 +322,130 @@ layout (constant_id = 9) const float identity_color = 1.0;
 			}
 		}
 		return vec4( min( colour, vec3( 8.0 ) ), 1.0 );
+	}
+
+	/*
+	DevoJK water's waves (see the water rule below). Summed sine waves, however many and
+	however random, always drew a lattice at each size (crisscross, small and big cubes)
+	and only slid across the surface. The surface is now made of smooth noise instead:
+	gradient noise in three dimensions, the third one time, so the shapes don't slide
+	but churn - they rise, melt, split and merge everywhere at once. Seven layers, each
+	about half the size of the one before, turned against each other so no grid lines
+	up, the small ones churning faster (as short waves run faster on real water) and
+	each also drifting a little its own way. The place they are read at is itself bent
+	by a slow, wide noise, so the whole pattern swirls gently instead of standing in
+	place. Layers smaller than about two pixels fade out, so far water doesn't flicker.
+	Returns the tilted normal; height is how high the surface stands here (0 to 1,
+	troughs to crests), for the colour.
+	*/
+	#define DEVO_WATER_IOR 1.333
+	vec3 DevoWaterHash( vec3 p )
+	{
+		p = vec3( dot( p, vec3( 127.1, 311.7, 74.7 ) ), dot( p, vec3( 269.5, 183.3, 246.1 ) ), dot( p, vec3( 113.5, 271.9, 124.6 ) ) );
+		return -1.0 + 2.0 * fract( sin( p ) * 43758.5453 );
+	}
+	// gradient noise with its slopes: x = the value (about -1 to 1), yzw = its gradient
+	vec4 DevoWaterNoise( vec3 x )
+	{
+		vec3 i = floor( x ), f = fract( x );
+		vec3 u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
+		vec3 du = 30.0 * f * f * ( f * ( f - 2.0 ) + 1.0 );
+		vec3 ga = DevoWaterHash( i + vec3( 0.0, 0.0, 0.0 ) );
+		vec3 gb = DevoWaterHash( i + vec3( 1.0, 0.0, 0.0 ) );
+		vec3 gc = DevoWaterHash( i + vec3( 0.0, 1.0, 0.0 ) );
+		vec3 gd = DevoWaterHash( i + vec3( 1.0, 1.0, 0.0 ) );
+		vec3 ge = DevoWaterHash( i + vec3( 0.0, 0.0, 1.0 ) );
+		vec3 gf = DevoWaterHash( i + vec3( 1.0, 0.0, 1.0 ) );
+		vec3 gg = DevoWaterHash( i + vec3( 0.0, 1.0, 1.0 ) );
+		vec3 gh = DevoWaterHash( i + vec3( 1.0, 1.0, 1.0 ) );
+		float va = dot( ga, f - vec3( 0.0, 0.0, 0.0 ) );
+		float vb = dot( gb, f - vec3( 1.0, 0.0, 0.0 ) );
+		float vc = dot( gc, f - vec3( 0.0, 1.0, 0.0 ) );
+		float vd = dot( gd, f - vec3( 1.0, 1.0, 0.0 ) );
+		float ve = dot( ge, f - vec3( 0.0, 0.0, 1.0 ) );
+		float vf = dot( gf, f - vec3( 1.0, 0.0, 1.0 ) );
+		float vg = dot( gg, f - vec3( 0.0, 1.0, 1.0 ) );
+		float vh = dot( gh, f - vec3( 1.0, 1.0, 1.0 ) );
+		float v = va + u.x * ( vb - va ) + u.y * ( vc - va ) + u.z * ( ve - va )
+			+ u.x * u.y * ( va - vb - vc + vd ) + u.y * u.z * ( va - vc - ve + vg ) + u.z * u.x * ( va - vb - ve + vf )
+			+ ( -va + vb + vc - vd + ve - vf - vg + vh ) * u.x * u.y * u.z;
+		vec3 g = ga + u.x * ( gb - ga ) + u.y * ( gc - ga ) + u.z * ( ge - ga )
+			+ u.x * u.y * ( ga - gb - gc + gd ) + u.y * u.z * ( ga - gc - ge + gg ) + u.z * u.x * ( ga - gb - ge + gf )
+			+ ( -ga + gb + gc - gd + ge - gf - gg + gh ) * u.x * u.y * u.z
+			+ du * ( vec3( vb, vc, ve ) - va
+				+ u.yzx * vec3( va - vb - vc + vd, va - vc - ve + vg, va - vb - ve + vf )
+				+ u.zxy * vec3( va - vb - ve + vf, va - vb - vc + vd, va - vc - ve + vg )
+				+ u.yzx * u.zxy * ( -va + vb + vc - vd + ve - vf - vg + vh ) );
+		return vec4( v, g );
+	}
+	vec3 DevoWaterNormal( vec3 wp, vec3 Nf, float t, out float height )
+	{
+		vec3 Tx = normalize( abs( Nf.z ) < 0.9 ? cross( Nf, vec3( 0.0, 0.0, 1.0 ) ) : cross( Nf, vec3( 1.0, 0.0, 0.0 ) ) );
+		vec3 Ty = cross( Nf, Tx );
+		vec2 p = vec2( dot( wp, Tx ), dot( wp, Ty ) );
+		float pix = max( length( fwidth( p ) ), 1e-3 );
+		t *= 0.88;	// (all of it a touch slower: at full speed it looked hurried)
+
+		// (the gusts: two slow crossed swells of strength, 15 to 25 metres across; kept
+		// gentle and slow - stronger, a whole pool seemed to tilt back and forth)
+		float gust = 0.8 + 0.2 * sin( p.x * 0.0041 + t * 0.05 ) * sin( p.y * 0.0053 - t * 0.04 + 1.3 );
+
+		// (the slow, wide swirl the pattern is carried by: up to 14 units, 7 metres across,
+		// changing slowly - at 40 units and twice the speed the whole surface swayed)
+		vec2 q = p + 14.0 * vec2( DevoWaterNoise( vec3( p / 280.0, t * 0.018 ) ).x,
+								  DevoWaterNoise( vec3( p / 280.0 + 17.3, t * 0.018 + 5.1 ) ).x );
+
+		/*
+		The current: the whole pattern drifts very slowly - one to two units a second, a few
+		centimetres - one way, and that way turns, never suddenly: the drift is a sum of slow
+		swings (two minutes to four and a half a turn) whose speeds add up to a wandering,
+		ever-curving path. It is the same on the whole surface, as a light breeze would push it.
+		*/
+		vec2 current = vec2( 26.0 * sin( t * 0.047 + 1.1 ) + 17.0 * sin( t * 0.029 + 4.0 ),
+							 23.0 * sin( t * 0.039 + 2.3 ) + 19.0 * sin( t * 0.023 + 0.7 ) );
+		q -= current;
+
+		/*
+		Small ripples come and go: two slow, wide noises mark where the smaller layers are
+		strong and where they die down, so patches of fine ripples rise, move and fade on the
+		big waves instead of covering them evenly. (Only their strength: changing their size
+		from place to place twisted the pattern - measured from the map's origin, a small
+		change of size is a big shift - into churning whirls.)
+		*/
+		float patchMid = DevoWaterNoise( vec3( q / 170.0 + 3.7, t * 0.12 ) ).x;
+		float patchFine = DevoWaterNoise( vec3( q / 70.0 + 9.1, t * 0.17 + 2.0 ) ).x;
+
+		vec2 slope = vec2( 0.0 );
+		float h = 0.0, hMax = 0.0;
+		float cell = 110.0;		// the largest layer's shapes, in units
+		float steep = 0.14;		// how steep they get
+		mat2 turn = mat2( 1.0 );
+		const mat2 step = mat2( 0.7986, 0.6018, -0.6018, 0.7986 );	// (37 degrees)
+		for ( int i = 0; i < 7; i++ ) {
+			float fi = float( i );
+			float k = 1.0 / cell;
+			// (each layer drifts a little its own way, 2 to 6 units a second)
+			vec2 drift = vec2( cos( fi * 2.4 + 0.6 ), sin( fi * 2.4 + 0.6 ) ) * ( 2.0 + fi * 0.6 ) * t;
+			// (the smaller layers: where their patches are, how strong and how fine - see above)
+			float spot = i < 2 ? 0.0 : ( i < 4 ? patchMid : patchFine );
+			float kk = k;
+			float come = i < 2 ? 1.0 : mix( 0.3, 1.45, smoothstep( -0.35, 0.45, spot ) );
+			vec2 pp = turn * ( q + drift ) * kk;
+			// (churning speed: short ones faster, as the root of their size)
+			vec4 n = DevoWaterNoise( vec3( pp + fi * 31.7, t * 0.32 * sqrt( 110.0 * k ) + fi * 7.1 ) );
+			float fade = 1.0 - smoothstep( 0.2, 0.5, pix * kk );
+			// (the largest layer a little calmer: its slow churn rocked whole pools)
+			float amp = steep * cell * gust * fade * come * ( i == 0 ? 0.75 : 1.0 );
+			// (the slope back on the surface: the layer's gradient turned back, times its size)
+			slope += ( transpose( turn ) * n.yz ) * kk * amp;
+			h += n.x * amp;
+			hMax += steep * cell;
+			turn = step * turn;
+			cell *= 0.52;
+			steep *= 0.88;
+		}
+		height = clamp( 0.5 + 0.7 * h / max( hMax, 1e-3 ), 0.0, 1.0 );
+		return normalize( Nf - Tx * slope.x - Ty * slope.y );
 	}
 
 	// DevoGI: where one band of the lamp mask image (see R_DevoGI_MaskBands) holds lightmap
@@ -616,7 +741,21 @@ void main() {
 #endif
 
 	if ( discard_mode == 1 ) {
-		if ( base.a == 0.0 ) {
+		// (a layer lit by its lightmap is judged by its own picture: the lightmap's alpha is
+		// the sun's baked shadow, 0 indoors, and threw away see-through falls there - see
+		// R_DevoFallShader. Water is never thrown away here: the water rule works out its
+		// opacity further down, and before, whole stretches of a lake in the shade were
+		// missing - see R_DevoWater)
+	#if defined(PER_PIXEL_LIGHTING) || defined(USE_LIGHT_VECTOR)
+		const bool devoKeep = u_global.devoRTRefl.w > 0.0;	// water (its time runs)
+	#else
+		const bool devoKeep = false;
+	#endif
+	#if defined(USE_TX1)
+		if ( color0.a == 0.0 && !devoKeep ) {
+	#else
+		if ( base.a == 0.0 && !devoKeep ) {
+	#endif
 			discard;
 		}
 	} else if ( discard_mode == 2 ) {
@@ -875,6 +1014,32 @@ void main() {
 			out_color.rgb += ambientColor * diffuse.rgb;
 		#endif
 
+		/*
+		DevoJK rim light (r_devoRimLight): seen at a grazing angle a surface sends more of
+		the light behind it towards the eye (Fresnel), so outlines light up against what lies
+		behind them - a figure against the room, a pillar's edge, a floor far ahead. Its
+		colour is the light at that spot - the all-round light (the grid's for players and
+		models, the baked light for the map), plus its main light the more that light comes
+		from behind (towards the eye) - so a red room gives a red rim and a dark corner next
+		to none. Half of it takes the surface's own colour, half stays the light's (a sheen
+		on top). The strength comes in devoRTRefl.z: 1 + it for players and NPCs, minus it
+		for everything else. Lakes and pools keep their own Fresnel (the water rule).
+		*/
+		{
+			float rimK = u_global.devoRTRefl.z > 1.0 ? u_global.devoRTRefl.z - 1.0 : max( -u_global.devoRTRefl.z, 0.0 );
+			if ( rimK > 0.0 && u_global.devoRTRefl.w <= 0.0 ) {
+				float rim = pow( 1.0 - clamp( NE, 0.0, 1.0 ), 4.0 );
+				float behind = clamp( dot( L, -E ) * 0.5 + 0.5, 0.0, 1.0 );
+				vec3 around = ambientColor + lightColor * attenuation * behind * behind / M_PI;
+			#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+				vec3 rimSurface = bakedAlbedo;
+			#else
+				vec3 rimSurface = diffuse.rgb;
+			#endif
+				out_color.rgb += around * mix( rimSurface, vec3( 1.0 ), 0.5 ) * rim * rimK;
+			}
+		}
+
 		// low spec: the baked light's main direction as one baked lamp
 		#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 		if ( devoLow && devoHasDir && ( int( u_lights.devo_far.z ) & 16 ) == 0 ) {
@@ -1006,7 +1171,289 @@ void main() {
 		little brighter, so the glow (bloom) catches it, and a touch more opaque.
 		*/
 		bool devoGlassDone = false;
-		if ( env_texture_set > -1 && u_global.specularScale.y > 1.4 && u_global.specularScale.w < 0.1 ) {
+		bool devoWaterRan = false;
+
+		/*
+		DevoJK water (reflectance 1.33, see R_DevoWater). Light meeting water is split by
+		the Fresnel law: some is mirrored, the rest goes in. So the surface shows the room
+		mirrored in it, faint looked at straight down, strong at a low angle, and through
+		it what lies under it, fading with each unit of water the light crosses: red goes
+		first, blue last. The light the water scatters back up gives deep water its own
+		blue-green body. Waves move over it in the shading only (the surface itself stays
+		flat, so it still meets the walls), with sharp crests and the sun's glints on them.
+		*/
+		if ( env_texture_set > -1 && abs( u_global.specularScale.y - 1.33 ) < 0.005 && u_global.specularScale.w < 0.1 ) {
+			vec3 wp = u_camera.viewOrigin.xyz - var_ViewDir.xyz;
+			float dist = length( var_ViewDir.xyz );
+			vec3 Ng = normalize( var_Normal.xyz );
+			bool below = dot( Ng, E ) < 0.0;	// seen from under the water
+			vec3 Nf = below ? -Ng : Ng;			// the side the eye is on
+			float waveHeight;
+			vec3 Nw = DevoWaterNormal( wp, Nf, u_global.devoRTRefl.w, waveHeight );
+			// how this spot's depth and place change from pixel to pixel, for the foam below.
+			// (Taken here, before any branch that differs from pixel to pixel: inside one
+			// such, the GPU's neighbouring pixels may not have run it and the answer is
+			// garbage - the shore search shrank to a pixel or two.)
+			float waterD = 1.0 / gl_FragCoord.w;
+			vec2 waterDD = vec2( dFdx( waterD ), dFdy( waterD ) );
+			float waterUpp = max( 0.5 * ( length( dFdx( wp ) ) + length( dFdy( wp ) ) ), 1e-3 );
+			float waterFw = max( length( fwidth( wp.xy ) ), 1e-3 );
+
+			// the Fresnel law for unpolarised light (from air into water, or from water out,
+			// where past the critical angle all of it is mirrored)
+			float n1 = below ? DEVO_WATER_IOR : 1.0, n2 = below ? 1.0 : DEVO_WATER_IOR;
+			float cosI = clamp( dot( Nw, E ), 1e-4, 1.0 );
+			vec3 T = refract( -E, Nw, n1 / n2 );
+			float F = 1.0;
+			if ( dot( T, T ) > 0.0 ) {
+				float cosT = abs( dot( T, Nw ) );
+				float rs = ( n1 * cosI - n2 * cosT ) / ( n1 * cosI + n2 * cosT );
+				float rp = ( n1 * cosT - n2 * cosI ) / ( n1 * cosT + n2 * cosI );
+				F = 0.5 * ( rs * rs + rp * rp );
+			}
+
+			// what it mirrors: the room (the cubemap), and with the ray-traced reflections
+			// on, the map itself where the ray meets it. (A wave tilted far enough mirrors
+			// downwards; the ray is kept just above the surface, as it would hit the next
+			// wave's back.)
+			vec3 R = reflect( -E, Nw );
+			R = normalize( R + Nf * max( 0.03 - dot( R, Nf ), 0.0 ) );
+			vec3 Rc = R;
+			Rc.y *= -1.0;
+			vec3 mirror = textureLod( env_texture, Rc, 0.0 ).rgb;
+			// (the ray only where the mirror image is strong enough to be seen: at a low
+			// angle. Looked at from above, water mirrors a few percent, and the cubemap is
+			// enough; a ray for every pixel of a big lake cost a lot)
+			if ( F > 0.06 ) {
+				vec4 seen = DevoGlassRays( wp, Nf, R );
+				mirror = mix( mirror, seen.rgb, seen.a );
+			}
+
+			// the light that reaches the water here: the stage's picture is plain white,
+			// lightly tinted by the map's own water picture (R_DevoWater), so what was worked
+			// out above is how a white surface lying here would be lit - the bake, the lamps,
+			// the sun and its shadows - with a touch of this water's own colour
+			vec3 lightHere = max( out_color.rgb, vec3( 0.0 ) );
+
+			// the sun on the waves: a small, hard highlight where a wave faces it, only
+			// where the sun reaches
+			vec3 glint = vec3( 0.0 );
+			if ( !below && u_lights.devo_sun_dir.w > 0.5 ) {
+				vec3 Ls = normalize( u_lights.devo_sun_dir.xyz );
+				vec3 H = normalize( Ls + E );
+				float nh = max( dot( Nw, H ), 0.0 );
+				float lit = clamp( devoSunVis, 0.0, 1.0 ) * step( 0.0, dot( Ng, Ls ) );
+				glint = u_lights.devo_sun_color.rgb * ( pow( nh, 1600.0 ) * 90.0 + pow( nh, 160.0 ) * 0.8 ) * lit;
+			}
+			// and the room's own light: the lamps' main direction here (from the bake, or the
+			// model light), a softer sheen on the waves that face it, so water under a lamp
+			// shimmers as it moves
+			if ( !below ) {
+				vec3 Hl = normalize( L + E );
+				float nh = max( dot( Nw, Hl ), 0.0 );
+				glint += lightHere * ( pow( nh, 700.0 ) * 5.0 + pow( nh, 60.0 ) * 0.15 + pow( nh, 16.0 ) * 0.06 );
+			}
+
+			if ( below ) {
+				// from under the water: the world above through the surface, and past the
+				// critical angle the water's own mirror image (the game's underwater fog
+				// does the rest)
+				out_color.rgb = mirror;
+				diffuse.a = clamp( F, 0.0, 1.0 );
+			} else {
+				/*
+				How much water lies under this spot along the way the light takes: the last
+				frame's depth behind it (players and models included) gives the way down the
+				eye ray; the light below runs steeper, bent towards straight down, so its
+				way is shorter by the angles' ratio. Unknown (no last frame, or sky behind):
+				taken as deep.
+				*/
+				float through = 600.0;
+				/*
+				Best: the solid map's depth of this very frame, taken before anything was lit
+				(the soft sprites' image). The last frame's depth below is a frame late: around a
+				player moving in the water it still held him where he no longer was, and the
+				water there turned clear in a light outline of him. (Players aren't in this image:
+				under the water they are covered by its colour, as by deep water.)
+				*/
+			#if !defined(USE_TX2) && !defined(USE_DF)
+				float sceneNow = textureSize( devo_soft_depth, 0 ).x > 64 ? texelFetch( devo_soft_depth, ivec2( gl_FragCoord.xy ), 0 ).r : -1.0;
+			#else
+				float sceneNow = -1.0;
+			#endif
+				if ( sceneNow > 0.0 ) {
+					float own = 1.0 / gl_FragCoord.w;
+					float eyeWay = max( sceneNow - own, 0.0 ) * dist / own;
+					float cosT = dot( T, T ) > 0.0 ? abs( dot( T, Nw ) ) : 1.0;
+					through = eyeWay * abs( dot( Ng, E ) ) / max( cosT, 0.2 );
+				} else if ( sceneNow < 0.0 && u_camera.rtreflParams.x > 0.5 ) {
+					vec4 c = u_camera.rtreflPrevClip * vec4( wp, 1.0 );
+					if ( c.w > 1.0 ) {
+						vec2 uv = c.xy / c.w * 0.5 + 0.5;
+						if ( all( greaterThan( uv, vec2( 0.0 ) ) ) && all( lessThan( uv, vec2( 1.0 ) ) ) ) {
+							float scene = textureLod( devo_rtrefl_depth, uv, 0.0 ).r;
+							if ( scene > 0.0 ) {
+								float eyeWay = max( scene - c.w, 0.0 ) * dist / c.w;
+								float cosT = dot( T, T ) > 0.0 ? abs( dot( T, Nw ) ) : 1.0;
+								through = eyeWay * abs( dot( Ng, E ) ) / max( cosT, 0.2 );
+							}
+						}
+					}
+				}
+				// light lost per unit of water (a unit is about 2.5 cm): by 40 units red is
+				// mostly gone, by 400 green, blue lasts longest
+				const vec3 absorb = vec3( 0.030, 0.0065, 0.0042 );
+				const vec3 scatter = vec3( 0.0020, 0.0030, 0.0032 );
+				vec3 ext = absorb + scatter;
+				vec3 kept = exp( -ext * through );
+				// the light that falls in here, scattered back up towards the eye
+				vec3 body = lightHere * ( scatter / ext ) * ( 1.0 - kept ) * 1.2;
+				// a crest is thin water the light gets through from the side: lighter and
+				// greener; a trough deeper and darker
+				body *= mix( vec3( 0.7, 0.75, 0.8 ), vec3( 1.25, 1.45, 1.35 ), smoothstep( 0.15, 0.75, waveHeight ) );
+				// and each wave is lit by how it leans towards the room's light or away from it,
+				// so the waves show looked at from above too, where the water mirrors little -
+				// in a dim room it would otherwise be one even colour, like a flat floor
+				body *= clamp( 1.0 + 3.0 * ( dot( Nw, L ) - dot( Nf, L ) ), 0.45, 1.8 );
+				/*
+				Drawn over what really lies behind it: what shows of it is kept by one share
+				(the eye's colour sense weighs green most); the colour it loses on the way -
+				the reds first - the water's own body takes the place of.
+				*/
+				float keptShare = dot( kept, vec3( 0.25, 0.5, 0.25 ) );
+				vec3 lost = ( vec3( keptShare ) - kept ) * lightHere * 0.35;
+				vec3 own = F * mirror + ( 1.0 - F ) * ( body + max( lost, vec3( 0.0 ) ) );
+				float a = 1.0 - ( 1.0 - F ) * keptShare;
+
+				/*
+				Foam, light and broken up, lit by the light that falls here:
+				- along whatever the water meets - a shore, a wall, a pillar, a rock: where the
+				  water in front of what lies under it is thin (the map's depth this frame), a
+				  narrow, lacy band that slowly churns;
+				- now and then on open water: wide, slow patches (a few in a pool, coming and
+				  going over a minute or so), lace inside them, a little more on the crests.
+				Players and moving things aren't in that depth image, so they get none.
+				*/
+				float foam = 0.0;
+				float shoreFade = 1.0;	// the water itself, clear towards what it touches (below)
+				{
+					vec2 fp = wp.xy;
+					float wt = u_global.devoRTRefl.w;	// (the water's clock, as for the waves)
+					// fine grain, a few centimetres: the lace (big blobs read as milk spilled
+					// over the water)
+					/*
+					Alive: the foam churns, mixes and bubbles.
+					- stirred: the place it is read from is pushed about by a slow swirl, two
+					  layers deep, so the lace folds into itself and drifts instead of only
+					  changing where it lies;
+					- the lace itself changes faster than the water's waves;
+					- bubbles: tiny spots that swell up and burst over about a second, each in
+					  its own time, over the lace (only up close, where they are bigger than a
+					  pixel - see grain below).
+					*/
+					vec2 stir = vec2( DevoWaterNoise( vec3( fp / 5.0, wt * 0.35 ) ).x,
+									  DevoWaterNoise( vec3( fp / 5.0 + 7.7, wt * 0.35 + 3.1 ) ).x ) * 2.2;
+					vec2 sp = fp + stir;
+					sp += vec2( DevoWaterNoise( vec3( sp / 1.8 + 2.9, wt * 0.6 ) ).x,
+								DevoWaterNoise( vec3( sp / 1.8 + 8.3, wt * 0.6 + 1.7 ) ).x ) * 0.7;
+					float lace = DevoWaterNoise( vec3( sp / 1.3, wt * 0.55 ) ).x * 0.5 + 0.5;
+					float lace2 = DevoWaterNoise( vec3( sp / 0.55 + 5.3, wt * 0.9 ) ).x * 0.5 + 0.5;
+					float pop = DevoWaterNoise( vec3( sp / 0.28 + 1.3, wt * 1.8 ) ).x;
+					float bubble = smoothstep( 0.18, 0.34, pop ) * ( 1.0 - smoothstep( 0.34, 0.5, pop ) * 0.6 );
+					float l = lace * 0.55 + lace2 * 0.35 + bubble * 0.25;
+					// (farther off the grain gets finer than a pixel and would flicker: there
+					// it gives way to its average, so the foam stays as a soft band as far as
+					// the water is seen - fading the foam itself made it vanish a few metres off)
+					float grain = 1.0 - smoothstep( 0.25, 0.9, waterFw / 0.55 );
+					if ( sceneNow > 0.0 ) {
+						/*
+						How far the shore is, along the water: around this spot, three rings of
+						eight looks into the map's depth (this frame, players not in it) for
+						where something rises out of the water - a rock, a bank, a wall. The
+						water's own depth there is carried on from here by how it changes from
+						pixel to pixel. (Measured by the water's depth under this very spot, the
+						band beside a steep rock was a hairline: one step away the bed is deep.)
+						The rings are turned and set apart a little differently per pixel, so
+						the band's outer side breaks up instead of showing steps. A thing far in
+						front of the water (a branch between it and the eye) is no shore: what is
+						found must not lie most of the way to the eye. (A tighter limit, in
+						units, threw away the rocks themselves: seen from above, the pixel past
+						the waterline is the rock's top, high over the water.)
+						*/
+						const float shoreWidth = 80.0;
+						float ownD = waterD;
+						vec2 dD = waterDD;
+						float upp = waterUpp;
+						// (set apart by a smooth noise over the water, not per pixel: the water
+						// fades by this too, and a per-pixel scatter showed as grain in it)
+						vec3 jit = vec3( DevoWaterNoise( vec3( wp.xy / 6.0, 3.0 ) ).x, DevoWaterNoise( vec3( wp.xy / 6.0 + 9.7, 5.0 ) ).x, 0.0 ) * 0.7 + 0.5;
+						jit = clamp( jit, 0.0, 0.99 );
+						// (very shallow water counts as near the shore by its depth - smoothly,
+						// a fixed cut showed as a line)
+						float shore = through * 2.0;
+					#if !defined(USE_TX2) && !defined(USE_DF)
+						ivec2 sz = textureSize( devo_soft_depth, 0 ) - 1;
+						for ( int r = 1; r <= 3 && shore > 1e3; r++ ) {
+							float px = clamp( shoreWidth * ( float( r ) - jit.x ) / 3.0 / upp, 1.5, 320.0 );
+							float radius = px * upp;
+							for ( int k = 0; k < 8; k++ ) {
+								float ang = ( float( k ) + jit.y ) * 0.7853982 + float( r ) * 0.39;
+								vec2 o = vec2( cos( ang ), sin( ang ) ) * px;
+								ivec2 P = clamp( ivec2( gl_FragCoord.xy + o ), ivec2( 0 ), sz );
+								float sd = texelFetch( devo_soft_depth, P, 0 ).r;
+								float wd = ownD + dot( dD, o );
+								if ( sd > 0.0 && sd < wd - 0.5 && sd > wd * 0.15 )
+									shore = min( shore, radius );
+							}
+						}
+					#else
+						shore = through * 2.0;
+					#endif
+						/*
+						The band fades into clear water with no line: towards the open water the
+						bubbles thin out (fewer pass the threshold, which climbs) and each grows
+						fainter, both smoothly. Kept faint: foam is a hint at the shore, not paint.
+						*/
+						// (over the distance really searched: close up, the looks reach fewer
+						// units than the band is wide, and a fade still half way there when
+						// they ran out stopped as a hard line)
+						float reach = min( shoreWidth, 320.0 * upp );
+						float edge = 1.0 - smoothstep( 0.0, reach, shore );
+						edge = edge * edge * ( 3.0 - 2.0 * edge );
+						float bubbles = smoothstep( 0.8 - 0.4 * edge, 0.95 - 0.3 * edge, l );
+						foam = edge * mix( 0.3 * edge, bubbles, grain ) * 0.275;
+						// and it fades in from nothing at the very line where the water touches,
+						// by the water's depth there (which grows from nil at that line) - cut off
+						// at the rock, it showed as a hard rim on that side
+						foam *= smoothstep( 0.0, 6.0, through );
+						/*
+						And the water itself thins out to nothing where it touches anything,
+						as the falling water does: over the last stretch before a rock or a
+						bank its mirror image, colour and all fade to clear, so it meets them
+						with no edge. (It was at full strength right up to the rock, and its
+						own side walls stood as a pale strip in front of them.)
+						*/
+						shoreFade = smoothstep( 0.0, 20.0, shore );
+					}
+					// now and then a thin drift on open water: wide, slow patches, faint
+					float spot = smoothstep( 0.32, 0.5, DevoWaterNoise( vec3( fp / 160.0 + 11.0, wt * 0.022 ) ).x );
+					float crest = 0.6 + 0.8 * smoothstep( 0.55, 0.9, waveHeight );
+					foam = max( foam, spot * crest * mix( 0.15, smoothstep( 0.6, 0.82, l ), grain ) * 0.175 );
+					foam = clamp( foam, 0.0, 0.7 );
+				}
+				// (drawn over the water: the water shows a times its colour plus the rest of
+				// what lies behind; foam covers both by its share)
+				vec3 foamColour = lightHere * 0.85;
+				float aF = 1.0 - ( 1.0 - a ) * ( 1.0 - foam );
+				vec3 water = own + glint;
+				out_color.rgb = ( water * ( 1.0 - foam ) + foamColour * foam ) / max( aF, 1e-3 );
+				diffuse.a = clamp( aF, 0.0, 1.0 ) * shoreFade;
+			}
+			devoGlassDone = true;
+			devoWaterRan = true;
+		}
+
+		if ( !devoGlassDone && env_texture_set > -1 && u_global.specularScale.y > 1.4 && u_global.specularScale.w < 0.1 ) {
 			// (the cubemap alone: glass isn't in the depth image, so the ray-traced reflections
 			// can't reach it - it once followed its own rays across the last frame's picture)
 			vec3 R = reflect( -E, N );
@@ -1201,6 +1648,10 @@ void main() {
 		}
 
 		out_color.a = diffuse.a;
+		// (test switch 524288: water shows loud - magenta where the water rule ran, green on
+		// a water stage it skipped)
+		if ( ( int( u_lights.devo_far.z ) & 524288 ) != 0 && u_global.devoRTRefl.w > 0.0 )
+			out_color = devoWaterRan ? vec4( 1.0, 0.0, 1.0, 1.0 ) : vec4( 0.0, 1.0, 0.0, 1.0 );
 		#ifdef VK_DLIGHT_GPU
 			// (test switch 65536: how many lamps in reach each spot works through, as a colour -
 			// black none, blue 8, green 16, yellow 32, red 64 and more)
@@ -1229,21 +1680,39 @@ void main() {
 		}
 	#endif
 
-	#if !defined(USE_TX2) && !defined(PER_PIXEL_LIGHTING)
+	#if !defined(USE_TX2) && !defined(USE_DF)
 		/*
-		DevoJK soft sprites: a sprite fades out over its last 24 units before the floor or
+		DevoJK soft sprites: a sprite fades out over its last 48 units before the floor or
 		wall behind it, instead of cutting into it with a straight line, and over the 32
 		units after the first 8 in front of the eye, so walking through smoke doesn't fill
 		the screen at once. Both distances are along the view: the sprite's own from its
-		pixel (1 / w), the world's from the image.
+		pixel (1 / w), the world's from the image. The same for every kind of effect and for
+		falling water (lit by its lightmap): a waterfall sheet thins out where it runs into
+		the rock instead of ending in a hard line. Lakes and pools get the image too, for
+		their depth, but keep their own edges (the water rule does those).
 		*/
-		if ( textureSize( devo_soft_depth, 0 ).x > 64 ) {
+	#if defined(PER_PIXEL_LIGHTING) || defined(USE_LIGHT_VECTOR)
+		const bool devoSoftWater = u_global.devoRTRefl.w > 0.0;
+	#else
+		const bool devoSoftWater = false;
+	#endif
+		if ( textureSize( devo_soft_depth, 0 ).x > 64 && !devoSoftWater ) {
 			float own = 1.0 / gl_FragCoord.w;
 			float scene = texelFetch( devo_soft_depth, ivec2( gl_FragCoord.xy ), 0 ).r;
-			float fade = scene > 0.0 ? clamp( ( scene - own ) / 24.0, 0.0, 1.0 ) : 1.0;
+			float fade = scene > 0.0 ? clamp( ( scene - own ) / 48.0, 0.0, 1.0 ) : 1.0;
 			fade = fade * fade * ( 3.0 - 2.0 * fade );
 			float near = clamp( ( own - 8.0 ) / 32.0, 0.0, 1.0 );
-			out_color *= fade * near;
+			float k = fade * near;
+			// (each layer fades the way its blend lets it vanish: light dims, see-through
+			// layers lose their alpha only, darkening ones turn to white or grey, no effect)
+			if ( devo_soft_blend == 1 )
+				out_color *= k;
+			else if ( devo_soft_blend == 2 )
+				out_color.a *= k;
+			else if ( devo_soft_blend == 3 )
+				out_color = mix( vec4( 1.0 ), out_color, k );
+			else if ( devo_soft_blend == 4 )
+				out_color = mix( vec4( 0.5 ), out_color, k );
 		}
 	#endif
 #endif

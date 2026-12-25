@@ -57,6 +57,12 @@ There are three bake qualities. Pick by this list, top to bottom:
 
 The game always makes a normal bake on its own. It never makes a fast one.
 
+### Should I use Guess Lights?
+
+Since lighting in games was not yet the highest form of art back in 2003, many of the original medium and large maps had rather dull and flat lighting. With this in mind, we don't recommend enabling the **Guess Lights** feature on every map. If a map is too dark for you to play comfortably, this feature will be useful. Otherwise, it's best to leave it off for better contrast and interplay of light and shadow.
+
+It is **Guess missing lights** in the Precompile tool and `r_devoGI_guessLights` for the game's own bake. Either way it takes effect on the next bake of the map.
+
 ### Bake in the game, and the prebake set
 
 * **Bake in the game** (`r_devoGI_prebake`): On bakes missing maps as they load. Off never bakes in the game. A map without a baked file then keeps its original lighting, and you prepare files with the Precompile tool instead.
@@ -84,7 +90,7 @@ The computer doesn't go to sleep while a bake runs. Under **Settings**:
 * **Close to tray**: closing the window keeps the bake running in the notification area.
 * **Go to sleep after the bake is finished**: when the bake is done, a small window counts down 30 seconds and then puts the computer to sleep. **Cancel** (or Esc) keeps it awake, **Sleep now** doesn't wait.
 
-**Guess missing lights** (off every time the tool starts): for old maps made before DevoJK. Where a map comes out clearly darker than the original, because the original compile removed its light entities, it adds one or two big, dim filler lights per room, never out in the sun or under the sky. Maps lit for DevoJK don't need it. The game's own bake does this by default (`r_devoGI_guessLights`).
+**Guess missing lights** (off every time the tool starts): for old maps made before DevoJK. Where a map comes out clearly darker than the original, because the original compile removed its light entities, it adds one or two big, dim filler lights per room, never out in the sun or under the sky. Maps lit for DevoJK don't need it. The game's own bake does this by default (`r_devoGI_guessLights`). Tick it only for maps that are too dark to play comfortably, see [Should I use Guess Lights?](#should-i-use-guess-lights)
 
 Rend2 maps show up in the list as **Rend2 map, \*.HDR and \*.RAW detected, not recommended to bake**, and **All** skips them. The game keeps their own lighting either way.
 
@@ -209,14 +215,14 @@ For the console or an autoexec.
 | `r_devoToneKnee` | 1 | Highlight roll-off: where the soft shoulder for the brightest parts starts, 1 = off |
 | `r_devoGI_guessLights` | 1 | In-game bake: one or two dim filler lights per room where an old map came out much darker than the original |
 | `r_devoGI_sunShadowSize` | 2048 | Sun shadow detail |
-| `r_devoGI_sunShadowRange` / `...RangeFar` | 1382 / 4096 | Reach of the sharp and the coarse sun shadows |
+| `r_devoGI_sunShadowRange` / `...RangeFar` | 2048 / 4096 | Reach of the sharp and the coarse sun shadows |
 | `r_devoGI_sunShadowFar` | 0 | Distant live sun shadows: a second, coarser sun shadow map beyond the sharp one (off: baked sun shadows further out, one sun view less per frame) |
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
 | `r_devoGI_lampShadowRange` | 4096 | How close a light must be |
 | `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
 | `r_devoGI_liveFade` | 1 | High spec: far from you the live light loses its expensive detail; 0 = full detail everywhere |
-| `r_devoGI_liveRange` | 0 | How far the live light keeps its detail, in game units; 0 = as far as the sharp sun shadows |
+| `r_devoGI_liveRange` | 2048 | How far the live light keeps its detail, in game units; 0 = as far as the sharp sun shadows |
 | `r_devoSoftSprites` | 1 | Smoke, fire and glows fade where they meet floors and walls (vid_restart) |
 | `r_devoSmokeLight` | 1 | Smoke and dust lit as round balls; 0 = flat |
 | `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |

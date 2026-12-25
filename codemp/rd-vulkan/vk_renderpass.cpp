@@ -713,6 +713,23 @@ static void vk_create_cubemap_renderpass( void )
     def->subpass_count   = 1;
 
     vk_create_render_pass( rp );
+
+    /*
+    DevoJK: a twin that keeps the colour already in the cube's side. A map with a sky
+    portal (a small box of distant scenery - mountains, clouds - seen through its sky) is
+    photographed in two goes: the box from its camera point first, then the map over it,
+    its sky left out, as the game draws it on screen (see R_RenderCubemapSide). The second
+    go must not wipe the first. Same attachments, so it works with the same pipelines and
+    framebuffers; only the depth is cleared.
+    */
+    vkRenderPass_t *keep = &vk.render_pass.cubemap_keep;
+    Com_Memset( keep, 0, sizeof( vkRenderPass_t ) );
+    Com_Memcpy( &keep->def, &rp->def, sizeof( vkRenderPassDef_t ) );
+    keep->name = "cubemap over sky portal";
+    keep->def.subpass.pColorAttachments       = &keep->def.attachment_ref.color;
+    keep->def.subpass.pDepthStencilAttachment = &keep->def.attachment_ref.depth;
+    keep->def.attachments[0].loadOp          = VK_ATTACHMENT_LOAD_OP_LOAD;
+    vk_create_render_pass( keep );
 }
 
 static void vk_create_brdf_renderpass(void)
@@ -960,6 +977,7 @@ void vk_destroy_render_passes( void )
 
 #ifdef VK_CUBEMAP
     vk_destroy_render_pass( &vk.render_pass.cubemap );
+    vk_destroy_render_pass( &vk.render_pass.cubemap_keep );
 #endif
 
 #ifdef USE_VK_SSAO
@@ -1156,7 +1174,11 @@ void vk_begin_cubemap_render_pass( void )
     vk.renderHeight = REF_CUBEMAP_SIZE;
     vk.renderScaleX = vk.renderScaleY = 1.0f;
 
-    vk_begin_render_pass(vk.render_pass.cubemap.handle, frameBuffer, qtrue, vk.renderWidth, vk.renderHeight);
+    // (DevoJK: the map drawn over its sky portal's scenery keeps that picture - only a
+    // cubemap shot draws the world with RDF_DRAWSKYBOX alone, see R_RenderCubemapSide)
+    const qboolean overPortal = ( backEnd.refdef.rdflags & RDF_DRAWSKYBOX ) && !( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL )
+        && vk.render_pass.cubemap_keep.handle != VK_NULL_HANDLE ? qtrue : qfalse;
+    vk_begin_render_pass( overPortal ? vk.render_pass.cubemap_keep.handle : vk.render_pass.cubemap.handle, frameBuffer, qtrue, vk.renderWidth, vk.renderHeight );
 }
 #endif
 

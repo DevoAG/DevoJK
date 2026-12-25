@@ -38,6 +38,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define VK_POSTFX_PIPELINE_MB_NEIGHBOR		12
 #define VK_POSTFX_PIPELINE_MB_GATHER		13
 #define VK_POSTFX_PIPELINE_MB_COPY			14
+#define VK_POSTFX_PIPELINE_UNDERWATER		15	// DevoJK: the view under water, into the motion blur's result image
 #define VK_POSTFX_PIPELINE_RTREFL_BLUR			16
 #define VK_POSTFX_PIPELINE_RTREFL_HISTORY		17
 #define VK_POSTFX_PIPELINE_RTREFL_RAYS			18	// DevoJK: the ray-traced reflections' trace
@@ -1122,7 +1123,29 @@ VkPipeline vk_create_pipeline( const Vk_Pipeline_Def *def, renderPass_t renderPa
 
     // constant color
     switch ( def->shader_type ) {
-        default: frag_spec_data.color_mode = 0; break;
+        default: {
+            /*
+            DevoJK soft edges (gen_frag): the main shader doesn't use the constant colour, so
+            the same place tells it how this layer is blended, which decides how it fades out
+            where it meets the world - 1: it adds light, so it dims (colour and alpha); 2: it
+            blends by its alpha, so only the alpha drops and it turns see-through, never dark;
+            3: it darkens what is behind (times its colour), so it fades towards white, and 4
+            (times twice its colour) towards grey - a fade towards 0 there turned the wall
+            behind a waterfall black; 0: solid or anything else, no fade.
+            */
+            const unsigned int src = state_bits & GLS_SRCBLEND_BITS, dst = state_bits & GLS_DSTBLEND_BITS;
+            int kind = 0;
+            if ( src == GLS_SRCBLEND_SRC_ALPHA && ( dst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA || dst == GLS_DSTBLEND_ONE ) )
+                kind = 2;
+            else if ( dst == GLS_DSTBLEND_ONE || ( src == GLS_SRCBLEND_ONE && dst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) )
+                kind = 1;
+            else if ( ( src == GLS_SRCBLEND_DST_COLOR && dst == GLS_DSTBLEND_ZERO ) || ( src == GLS_SRCBLEND_ZERO && dst == GLS_DSTBLEND_SRC_COLOR ) )
+                kind = 3;
+            else if ( src == GLS_SRCBLEND_DST_COLOR && dst == GLS_DSTBLEND_SRC_COLOR )
+                kind = 4;
+            frag_spec_data.color_mode = kind;
+            break;
+        }
         case TYPE_COLOR_GREEN: frag_spec_data.color_mode = 1; break;
         case TYPE_COLOR_RED:   frag_spec_data.color_mode = 2; break;
     }
@@ -1738,6 +1761,16 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
 			layout              = vk.motionBlur.pipeline_layout;
 			samples             = VK_SAMPLE_COUNT_1_BIT;
 			pipeline_name       = "motion blur gather pipeline";
+			blend               = qfalse;
+			dynamic_state_count = 2;
+			break;
+		case VK_POSTFX_PIPELINE_UNDERWATER:
+			pipeline            = &vk.motionBlur.underwater_pipeline;
+			fs_module           = vk.shaders.underwater_fs;
+			renderpass          = vk.render_pass.motionBlur.result.handle;
+			layout              = vk.motionBlur.pipeline_layout;
+			samples             = VK_SAMPLE_COUNT_1_BIT;
+			pipeline_name       = "underwater pipeline";
 			blend               = qfalse;
 			dynamic_state_count = 2;
 			break;
@@ -2648,6 +2681,7 @@ void vk_update_post_process_pipelines( void )
         vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_NEIGHBOR, vk.motionBlur.tile_width, vk.motionBlur.tile_height );
         vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_GATHER, glConfig.vidWidth, glConfig.vidHeight );
         vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_COPY, glConfig.vidWidth, glConfig.vidHeight );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_UNDERWATER, glConfig.vidWidth, glConfig.vidHeight );
     }
     // DevoJK: ray-traced reflections
     if ( vk.rtreflActive ) {
@@ -2712,6 +2746,7 @@ void vk_destroy_pipelines( qboolean reset )
     vk_destroy_pipeline( &vk.motionBlur.neighbor_pipeline );
     vk_destroy_pipeline( &vk.motionBlur.gather_pipeline );
     vk_destroy_pipeline( &vk.motionBlur.copy_pipeline );
+    vk_destroy_pipeline( &vk.motionBlur.underwater_pipeline );
     vk_destroy_pipeline( &vk.rtrefl.blur_pipeline );
     vk_destroy_pipeline( &vk.rtrefl.rays_pipeline );
     vk_destroy_pipeline( &vk.rtrefl.history_pipeline );

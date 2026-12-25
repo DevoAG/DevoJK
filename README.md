@@ -5,6 +5,8 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 
 > **Which bake?** If your disk space and time allow it, **EQ bake** your maps with the **Precompile Shaders** tool in the game folder (hours per map, 0.5 to 2 GB per file). If not, just play: the game bakes each map at **normal quality** on its first load. **Never play on a Fast bake:** it is for testing only and looks very bad. See [Which bake should I use?](MANUAL.md#which-bake-should-i-use)
 
+> **Guess Lights?** Since lighting in games was not yet the highest form of art back in 2003, many of the original medium and large maps had rather dull and flat lighting. With this in mind, we don't recommend enabling the **Guess Lights** feature (**Guess missing lights** in Precompile Shaders, `r_devoGI_guessLights` in the game) on every map. If a map is too dark for you to play comfortably, this feature will be useful. Otherwise, it's best to leave it off for better contrast and interplay of light and shadow. See [Should I use Guess Lights?](MANUAL.md#should-i-use-guess-lights)
+
 > **Status:** 0.1.59 (hotfix). Things may still change; feedback is very welcome under [issues](https://github.com/DevoAG/DevoJK/issues).
 
 ## What's new in 0.1.59 (hotfix)

@@ -4389,6 +4389,249 @@ static bool R_DevoPanePicture( const image_t *image )
 }
 
 /*
+=================
+R_DevoWater
+
+Water (r_devoWater). A shader the map marks as water (surfaceparm water) and that draws
+something becomes one see-through stage that the water rule in gen_frag draws in full:
+waves that move over it, the room mirrored in it, how much of what lies under it shows
+through as the water there gets deeper, and the light it scatters back up. The map's own
+water pictures go. Slime and lava stay as they are, and so do water volumes that draw
+nothing (nodraw: only the swimming).
+=================
+*/
+static bool devoWaterLightmap;	// R_DevoWater: this water is lit by its lightmap
+
+/*
+DevoJK: the picture the water is drawn with in place of the map's own (R_DevoWater): plain
+white, tinted lightly by the average colour of the water picture the map gave it - so each
+water keeps a little of its own colour (a greenish swamp, a bluer pool), as they all differ.
+Only the colour, made as bright as it can be: how bright the water is comes from the light
+falling on it. A light tint: a third of the way from white.
+*/
+image_t *R_GetLoadedImage( const char *name, int flags );	// (vk_image.cpp)
+
+static image_t *R_DevoWaterTint( const image_t *image )
+{
+	if ( !image || !image->imgName || image->imgName[0] == '$' || image->imgName[0] == '*' )
+		return tr.whiteImage;
+	// (one per picture, named after it: the next water with the same picture finds it)
+	const char *name = va( "*devowater:%s", image->imgName );
+	image_t *found = R_GetLoadedImage( name, IMGFLAG_NONE );
+	if ( found )
+		return found;
+	char tintName[MAX_QPATH];
+	Q_strncpyz( tintName, name, sizeof( tintName ) );
+
+	byte *pic = NULL;
+	int width = 0, height = 0;
+	R_LoadImage( image->imgName, &pic, &width, &height );
+	if ( !pic )
+		return tr.whiteImage;
+	double sum[3] = { 0, 0, 0 };
+	const int count = width * height;
+	for ( int i = 0; i < count; i++ )
+		for ( int c = 0; c < 3; c++ )
+			sum[c] += pic[i * 4 + c];
+	ri.Z_Free( pic );
+	const double top = Q_max( sum[0], Q_max( sum[1], sum[2] ) );
+	if ( count <= 0 || top <= 0.0 )
+		return tr.whiteImage;
+
+	byte data[8][8][4];
+	for ( int c = 0; c < 3; c++ ) {
+		const double v = 1.0 + ( sum[c] / top - 1.0 ) * 0.33;
+		const int b = (int)( v * 255.0 + 0.5 );
+		for ( int y = 0; y < 8; y++ )
+			for ( int x = 0; x < 8; x++ )
+				data[y][x][c] = (byte)Com_Clampi( 0, 255, b );
+	}
+	for ( int y = 0; y < 8; y++ )
+		for ( int x = 0; x < 8; x++ )
+			data[y][x][3] = 255;
+
+	return R_CreateImage( tintName, (byte *)data, 8, 8, IMGFLAG_NONE, 0, 0 );
+}
+
+static bool R_DevoWater( void )
+{
+	devoWaterLightmap = false;
+	if ( !r_devoWater || !r_devoWater->integer || shader.isSky || shader.sort == SS_PORTAL
+		|| !( shader.contentFlags & CONTENTS_WATER ) || ( shader.contentFlags & ( CONTENTS_SLIME | CONTENTS_LAVA ) )
+		|| ( shader.surfaceFlags & SURF_NODRAW ) )
+		return false;
+	// (waterfalls keep their own falling picture: the waves are for lying water)
+	if ( Q_stristr( shader.name, "fall" ) )
+		return false;
+
+	// the first stage that draws a picture of its own is the one kept (not a lightmap)
+	int keep = -1;
+	for ( int s = 0; s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
+		if ( !stages[s].bundle[0].isLightmap && keep < 0 )
+			keep = s;
+	}
+	if ( keep < 0 )
+		return false;
+
+	shaderStage_t st = stages[keep];
+	for ( int s = 0; s < MAX_SHADER_STAGES; s++ )
+		memset( &stages[s], 0, sizeof( shaderStage_t ) );
+
+	// one bundle (and the lightmap, below): no detail
+	memset( &st.bundle[1], 0, sizeof( st.bundle[1] ) );
+	memset( &st.bundle[2], 0, sizeof( st.bundle[2] ) );
+	st.numTexBundles = 1;
+	st.mtEnv = st.mtEnv3 = 0;
+	st.ss = NULL;
+	st.glow = st.bundle[0].glow = false;
+	st.isDetail = false;
+	st.depthFragment = qfalse;
+	st.active = true;
+
+	// a plain white picture, lightly tinted by the map's water picture (R_DevoWaterTint):
+	// lit, it tells the water rule how much light falls on it here
+	st.bundle[0].image[0] = R_DevoWaterTint( st.bundle[0].image[0] );
+	st.bundle[0].numImageAnimations = 0;
+	st.bundle[0].isLightmap = qfalse;
+	st.bundle[0].tcGen = TCGEN_TEXTURE;
+	st.bundle[0].numTexMods = 0;
+	st.bundle[0].rgbGen = shader.lightmapIndex[0] == LIGHTMAP_NONE ? CGEN_LIGHTING_DIFFUSE : CGEN_EXACT_VERTEX;
+	/*
+	Water with a lightmap of its own is lit by it, as the floor next to it is. Its vertex
+	colours are no use: a big pool is often one polygon with a handful of corners, some of
+	them black (ctf_bonus1: 13 corners for the whole lake, 4 of them black), and the light
+	spread between them left most of the water unlit - no colour, no shimmer, it looked like
+	bare floor - with the polygon's straight seams showing across it.
+	*/
+	// (the lightmap is joined to the stage later, see R_DevoWaterLightmap: the stages are
+	// set back to one picture each before that)
+	devoWaterLightmap = shader.lightmapIndex[0] >= 0 && shader.lightmapIndex[0] < tr.numLightmaps;
+	if ( devoWaterLightmap )
+		st.bundle[0].rgbGen = CGEN_IDENTITY;
+	st.physicalMap = NULL;
+	st.normalMap = NULL;
+	st.vk_pbr_flags = 0;
+
+	// drawn over what lies behind it, by the opacity the water rule works out
+	const uint32_t blendBits = GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS;
+	st.stateBits = ( st.stateBits & ~( blendBits | GLS_DEPTHMASK_TRUE | GLS_ATEST_BITS ) )
+		| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+	// (the water rule sets the opacity itself. It starts at the faintest step above clear,
+	// not at clear: with anti-aliasing on, see-through pixels that start fully clear are
+	// thrown away before the shader gets to them - see discard_mode in vk_pipelines - and
+	// the water drew nothing at all)
+	st.bundle[0].alphaGen = AGEN_CONST;
+	st.bundle[0].constantColor[3] = 1;
+	st.devoGloss = 5;
+
+	stages[0] = st;
+	// (water a map drew solid is see-through now: drawn after the solid world, as water is)
+	if ( shader.sort && shader.sort < SS_BLEND0 )
+		shader.sort = SS_BLEND0;
+	return true;
+}
+
+/*
+Falling water (r_devoWater): the shaders R_DevoWater leaves as they are because they fall
+(a "fall" in the name) fade out at the edges of their surface - the patch gets points a
+set distance in from its edges and no opacity at the edge itself (R_GridDevoFade, see
+R_DevoFallFade in tr_bsp). Here every layer is made to take that opacity from the vertex
+alpha: a solid layer becomes see-through (and no longer writes depth), an added one adds
+by it. Run after the stages are merged, so a layer and its lightmap fade together.
+*/
+static bool R_DevoFallingWater( void )
+{
+	return r_devoWater && r_devoWater->integer && !shader.isSky
+		&& ( shader.contentFlags & CONTENTS_WATER ) && !( shader.contentFlags & ( CONTENTS_SLIME | CONTENTS_LAVA ) )
+		&& !( shader.surfaceFlags & SURF_NODRAW ) && Q_stristr( shader.name, "fall" ) != NULL;
+}
+
+static int R_DevoFallShader( int numStages, qboolean &hasLightmapStage )
+{
+	if ( !R_DevoFallingWater() )
+		return numStages;
+	/*
+	A fall of see-through layers with its lightmap as a last layer of its own (times what is
+	drawn, hiddenevil's waterfall) has that layer darken what lies behind the water too, and
+	it can't fade with the water: where the water thinned out the lightmap layer did not,
+	or not alike, and the edge showed a dark or a bright line. So the light goes into the
+	water layers themselves - from the patch's corner colours, the same baked light at its
+	points (a fall's patch has many) - and the lightmap layer goes: each layer then carries
+	its own light and fades straight into what lies behind it.
+	*/
+	if ( numStages > 1 ) {
+		shaderStage_t &lm = stages[numStages - 1];
+		const uint32_t lb = lm.stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+		bool fold = lm.active && lm.bundle[0].isLightmap && lm.numTexBundles == 1
+			&& ( lb == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) || lb == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) );
+		for ( int i = 0; fold && i < numStages - 1; i++ ) {
+			const shaderStage_t &st = stages[i];
+			const uint32_t b = st.stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+			if ( !st.active || st.numTexBundles != 1 || b == 0
+				|| ( st.bundle[0].rgbGen != CGEN_IDENTITY && st.bundle[0].rgbGen != CGEN_IDENTITY_LIGHTING ) )
+				fold = false;
+		}
+		if ( fold ) {
+			for ( int i = 0; i < numStages - 1; i++ )
+				stages[i].bundle[0].rgbGen = CGEN_EXACT_VERTEX;
+			lm.active = qfalse;
+			numStages--;
+			hasLightmapStage = qfalse;
+		}
+	}
+	bool seeThrough = false;
+	for ( int i = 0; i < numStages; i++ ) {
+		shaderStage_t &st = stages[i];
+		if ( !st.active )
+			break;
+		const uint32_t blend = st.stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+		if ( blend == 0 ) {
+			st.stateBits = ( st.stateBits & ~( GLS_DEPTHMASK_TRUE | GLS_ATEST_BITS ) )
+				| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+			seeThrough = true;
+		} else if ( blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) ) {
+			st.stateBits = ( st.stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) )
+				| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE;
+		} else if ( blend != ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) ) {
+			continue;	// (a blend that can't be faded this way keeps its own)
+		}
+		if ( st.bundle[0].alphaGen == AGEN_IDENTITY || st.bundle[0].alphaGen == AGEN_SKIP )
+			st.bundle[0].alphaGen = AGEN_VERTEX;
+	}
+	if ( seeThrough && shader.sort < SS_BLEND0 )
+		shader.sort = SS_BLEND0;
+	shader.devoFallFade = qtrue;
+	return numStages;
+}
+
+/*
+The water stage gets its lightmap as its second picture, lit as the floor next to it is
+(see R_DevoWater). Done once the stages are down to one picture each, just before stages
+are merged; tells FinishShader the shader has its lightmap stage after all.
+*/
+static bool R_DevoWaterLightmap( shaderStage_t &st )
+{
+	if ( !devoWaterLightmap || st.devoGloss != 5 )
+		return false;
+	devoWaterLightmap = false;
+	textureBundle_t &lm = st.bundle[1];
+	memset( &lm, 0, sizeof( lm ) );
+	lm.image[0] = tr.lightmaps[shader.lightmapIndex[0]];
+	lm.isLightmap = qtrue;
+	lm.tcGen = TCGEN_LIGHTMAP;
+	lm.rgbGen = CGEN_IDENTITY;
+	lm.alphaGen = AGEN_IDENTITY;
+#ifdef HDR_DELUXE_LIGHTMAP
+	if ( r_deluxeMapping->integer && tr.worldDeluxeMapping )
+		lm.deluxeMap = tr.deluxemaps[shader.lightmapIndex[0]];
+#endif
+	st.numTexBundles = 2;
+	st.mtEnv = GL_MODULATE;
+	shader.multitextureEnv = qtrue;
+	return true;
+}
+
+/*
 DevoJK: glass reflects the room. What is glass shows in how the shader is written, not in
 its name: nothing in it is solid, nothing moves or glows, no lightmap lies on it, and
 
@@ -4621,7 +4864,8 @@ shader_t *FinishShader( void )
 		}
 	}
 
-	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky && !devoCrystal )
+	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky && !devoCrystal
+		&& !R_DevoWater() )
 		R_DevoGlass();
 
 	//
@@ -4917,6 +5161,8 @@ shader_t *FinishShader( void )
 	for (i = 0; i < stage; i++) {
 		stages[i].numTexBundles = 1;
 	}
+	if ( stage == 1 && R_DevoWaterLightmap( stages[0] ) )
+		hasLightmapStage = qtrue;
 
 #ifdef USE_PMLIGHT
 	FindLightingStage( stage );
@@ -4931,6 +5177,8 @@ shader_t *FinishShader( void )
 	}
 	//}
 
+
+	stage = R_DevoFallShader( stage, hasLightmapStage );
 
 	if (shader.lightmapIndex[0] >= 0 && !hasLightmapStage)
 	{
@@ -5131,7 +5379,9 @@ shader_t *FinishShader( void )
 			{
 				if ( pStage->numTexBundles > 1 && pStage->bundle[1].isLightmap && !pStage->bundle[0].isLightmap ) {
 					def.vk_light_flags |= LIGHTDEF_USE_LIGHTMAP;
-					pStage->devoGloss = shader.devoGloss;	// the room's reflection in place of the old shine
+					// the room's reflection in place of the old shine (water keeps its own, R_DevoWater)
+					if ( pStage->devoGloss != 5 )
+						pStage->devoGloss = shader.devoGloss;
 				}
 
 				else if ( pStage->bundle[0].rgbGen == CGEN_LIGHTING_DIFFUSE ||

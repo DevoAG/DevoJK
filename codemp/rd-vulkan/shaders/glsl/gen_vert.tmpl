@@ -279,7 +279,9 @@ void main() {
 		#ifdef USE_VBO_MODEL
 			fog_tex_coord = (u_entity.modelMatrix * vec4(position, 1.0)).xyz;
 		#else
-			fog_tex_coord = position;
+			// to the world: the entity's placement, one row per vector (see vk_set_fog_params)
+			fog_tex_coord = vec3( dot( fogDepthVector.xyz, position ) + fogDepthVector.w,
+				dot( fogEyeT.xyz, position ) + fogEyeT.w, dot( fogColor.xyz, position ) + fogColor.w );
 		#endif
 	}
 	else 

@@ -783,8 +783,9 @@ depth buffer only (their own vertex program, no colour, no lighting), and when t
 then drawn lit, a pixel behind the front surface fails the depth test before its lighting
 runs: each pixel is lit once. The picture is the same: the lit pass still decides every
 pixel as before (the pre-pass depth lies a hair further away, so the front surface always
-passes). Only the map's own solid, opaque surfaces take part; glass, alpha-tested leaves
-and grates, decals, the sky, models and the first-person weapon are drawn as before.
+passes). Only the map's own solid, opaque surfaces take part, and its still models (see
+RB_DevoStaticModel); glass, alpha-tested leaves and grates, decals, the sky, players and
+other moving models and the first-person weapon are drawn as before.
 */
 /*
 The same depth-only programs draw the shadow maps (the sun's two views and the views of
@@ -796,10 +797,30 @@ their holes. The shadows are the same.
 */
 static uint32_t devoDepthPipe[2][MAX_VK_PIPELINES];	// a pipeline's depth-only twins (pre-pass, shadow map)
 
+/*
+DevoJK: a still model of the map's - a rock, a tree, a crashed ship, the mountains in the
+sky portal's box: an MD3 the game places where the map says (misc_model_static), not part
+of the map's own surfaces. Players and NPCs (Ghoul2), the first-person weapon and the own
+model in third person aren't. These take part in the pre-pass as the map's surfaces do,
+so the depth image taken after it holds them too: the water finds its shore at a rock
+model as at a rock of the map's (gen_frag), and smoke fades where it meets one.
+(Also used to collect them for the reflections and cubemaps, tr_devo_models.)
+*/
+qboolean RB_DevoStaticModel( const trRefEntity_t *ent )
+{
+	if ( !ent || ent == &tr.worldEntity )
+		return qfalse;
+	const refEntity_t *e = &ent->e;
+	if ( e->reType != RT_MODEL || e->ghoul2 || ( e->renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK | RF_THIRD_PERSON ) ) )
+		return qfalse;
+	const model_t *m = R_GetModelByHandle( e->hModel );
+	return m && m->type == MOD_MESH ? qtrue : qfalse;
+}
+
 static qboolean RB_DevoPrepassItem( const DrawItem &item, qboolean worldOnly = qtrue )
 {
-	if ( worldOnly && ( !item.vbo_world_index || item.ibo != nullptr || item.indexedIndirect ) )
-		return qfalse;		// the map's own surfaces only
+	if ( worldOnly && !item.devoStaticModel && ( !item.vbo_world_index || item.ibo != nullptr || item.indexedIndirect ) )
+		return qfalse;		// the map's own surfaces only (and its still models, RB_DevoStaticModel)
 	if ( item.depthRange != DEPTH_RANGE_NORMAL || item.polygonOffset || item.pipeline >= vk.pipelines_count )
 		return qfalse;
 	const Vk_Pipeline_Def &d = vk.pipelines[item.pipeline].def;

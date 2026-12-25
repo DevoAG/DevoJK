@@ -2257,6 +2257,7 @@ int CG_Text_WidthInt(const char *text, float scale, int iMenuFont);
 int CG_Text_Height(const char *text, float scale, int iMenuFont);
 float CG_GetValue(int ownerDraw);
 qboolean CG_OwnerDrawVisible(int flags);
+qboolean CG_DevoRendererWater( void );	// DevoJK: the renderer draws the underwater view (cg_view.c)
 void CG_RunMenuScript(char **args);
 qboolean CG_DeferMenuScript(char **args);
 void CG_ShowResponseHead(void);

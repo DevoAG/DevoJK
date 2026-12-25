@@ -896,6 +896,7 @@ typedef struct {
 		VkPipeline		neighbor_pipeline;
 		VkPipeline		gather_pipeline;
 		VkPipeline		copy_pipeline;
+		VkPipeline		underwater_pipeline;	// DevoJK: the view under water (underwater.frag), drawn into result
 		VkPipelineLayout pipeline_layout;
 		VkPipelineLayout velocity_layout;	// depth image + the moving-model buffer
 		vk_storage_buffer_t models;			// MB_MAX_SPHERES spheres and motions per frame in flight
@@ -924,6 +925,7 @@ typedef struct {
 #endif
 		
 		vkRenderPass_t cubemap;
+		vkRenderPass_t cubemap_keep;	// DevoJK: the same, keeping the picture already there (the map over its sky portal)
 
 		struct {
 			vkRenderPass_t blend;
@@ -1199,6 +1201,7 @@ typedef struct {
 		VkShaderModule motionblur_neighbor_fs;
 		VkShaderModule motionblur_gather_fs;
 		VkShaderModule motionblur_copy_fs;
+		VkShaderModule underwater_fs;
 		VkShaderModule rtrefl_rays_fs;		// DevoJK: the ray-traced reflections' trace (tr_devo_rt.cpp)
 		VkShaderModule rtrefl_blur_fs;
 		VkShaderModule rtrefl_history_fs;

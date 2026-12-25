@@ -658,7 +658,7 @@
 			forecolor			1 .682 0 1
 			descText			"How deep parallax-mapped surfaces look."
 			visible				1
-			cvarfloat			"r_baseParallax" 0.05 0.0 0.2
+			cvarfloat			"r_baseParallax" 0.1 0.0 0.2
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
@@ -1447,6 +1447,24 @@
 		}
 		itemDef
 		{
+			name				dvj_r_devoRimLight
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Rim light"
+			rect				24 403 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"A soft bright edge where surfaces are seen at a grazing angle - players, walls, pillars, floors - coloured by the light there and strongest with light behind them. Left end: off."
+			visible				0
+			cvarfloat			"r_devoRimLight" 0.5 0.0 2.0
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
 			name				dvj_r_devoGI_sunStrength
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
@@ -1497,7 +1515,7 @@
 			forecolor			1 .682 0 1
 			descText			"How far around you the sharp sun shadows reach."
 			visible				0
-			cvarfloat			"r_devoGI_sunShadowRange" 1382 256 2048
+			cvarfloat			"r_devoGI_sunShadowRange" 2048 256 2048
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
@@ -1867,6 +1885,25 @@
 			descText			"Longest blur in pixels at 1080p."
 			visible				0
 			cvarfloat			"r_motionBlurRadius" 32 8 64
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_devoWater
+			type				ITEM_TYPE_MULTI
+			group				page_devogi
+			text				"Real water *"
+			rect				326 403 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"On: water gets moving waves, mirrors the room, shows the floor through it and deepens in colour. Off: the map's own water."
+			visible				0
+			cvar				"r_devoWater"
+			cvarFloatList { "Off" 0 "On" 1 }
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef

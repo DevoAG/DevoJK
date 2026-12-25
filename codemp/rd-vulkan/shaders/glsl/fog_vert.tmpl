@@ -95,7 +95,9 @@ void main() {
 		#elif defined(USE_VBO_GHOUL2)
 			ws_position = (u_entity.modelMatrix * vec4(position, 1.0)).xyz;
 		#else
-			ws_position = in_position;
+			// to the world: the entity's placement, one row per vector (see vk_set_fog_params)
+			ws_position = vec3( dot( fogDepthVector.xyz, in_position ) + fogDepthVector.w,
+				dot( fogEyeT.xyz, in_position ) + fogEyeT.w, dot( fogColor.xyz, in_position ) + fogColor.w );
 		#endif
 	#endif
 }

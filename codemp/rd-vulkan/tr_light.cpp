@@ -428,6 +428,23 @@ int R_LightForPoint( vec3_t point, vec3_t ambientLight, vec3_t directedLight, ve
 	return qtrue;
 }
 
+// DevoJK: the light grid's light at a point of a map that is still loading (tr.world
+// isn't set yet), for the reflections' models (R_DevoRT_BuildWorld)
+void R_DevoLightGridAt( world_t *world, const vec3_t point, vec3_t ambient, vec3_t directed )
+{
+	if ( !world || !world->lightGridData ) {
+		VectorSet( ambient, 96, 96, 96 );
+		VectorSet( directed, 96, 96, 96 );
+		return;
+	}
+	trRefEntity_t ent;
+	memset( &ent, 0, sizeof( ent ) );
+	VectorCopy( point, ent.e.origin );
+	R_SetupEntityLightingGrid( &ent, world );
+	VectorCopy( ent.ambientLight, ambient );
+	VectorCopy( ent.directedLight, directed );
+}
+
 /*
 =================
 R_LightDirForPoint

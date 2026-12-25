@@ -607,7 +607,9 @@ void vk_initialize( void )
 
 	// motion blur (needs the framebuffer path: it reads the main colour buffer)
 	// (fullrender: always, with the most samples, see vk_motion_blur)
-	if ( ( r_motionBlur->integer || R_DevoFullRender_Active() ) && vk.fboActive )
+	// (DevoJK water: the view under water uses the same images and passes, so they are made
+	// for it too; the blur itself still only runs with r_motionBlur, see vk_motion_blur)
+	if ( ( r_motionBlur->integer || R_DevoFullRender_Active() || r_devoWater->integer ) && vk.fboActive )
 		vk.motionBlurActive = qtrue;
 
 	// DevoJK: the ray-traced reflections (tr_devo_rt.cpp; the framebuffer path too: they

@@ -10181,7 +10181,7 @@ static void CG_Draw2DScreenTints( void )
 
 		CG_FillRect( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, hcolor );
 	}
-	else if ( (cg.refdef.viewContents&CONTENTS_WATER) )
+	else if ( (cg.refdef.viewContents&CONTENTS_WATER) && !CG_DevoRendererWater() )
 	{//tint screen light blue -- FIXME: don't do this if CONTENTS_FOG? (in case someone *does* make a water shader with fog in it?)
 		float phase = cg.time / 1000.0f * WAVE_FREQUENCY * M_PI * 2;
 		hcolor[3] = 0.1f + (0.025f*sinf(phase)); //0.3f + (0.05f*sinf( phase ));

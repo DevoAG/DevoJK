@@ -202,6 +202,7 @@ void vk_create_shader_modules( void )
         vk.shaders.motionblur_neighbor_fs = SHADER_MODULE(motionblur_neighbor_frag_spv);
         vk.shaders.motionblur_gather_fs = SHADER_MODULE(motionblur_gather_frag_spv);
         vk.shaders.motionblur_copy_fs = SHADER_MODULE(motionblur_copy_frag_spv);
+        vk.shaders.underwater_fs = SHADER_MODULE(underwater_frag_spv);
     }
 
     // DevoJK: ray-traced reflections
@@ -350,6 +351,7 @@ void vk_destroy_shader_modules( void )
         qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_neighbor_fs, NULL);
         qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_gather_fs, NULL);
         qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_copy_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.underwater_fs, NULL);
     }
 
 

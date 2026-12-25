@@ -1275,6 +1275,29 @@ static void CG_OffsetFighterView( void )
 //======================================================================
 
 /*
+DevoJK: does the renderer draw the view under water itself? The DevoJK renderer
+(r_devoWater 1) colours what is seen through the water by how far away it is and softens
+it a touch, as real water does. Over that, the old effects - the field of view breathing
+in and out, and a flat blue sheet over the whole screen, HUD included - only got in the
+way. Read once a second: the setting needs a video restart to change anyway.
+*/
+qboolean CG_DevoRendererWater( void )
+{
+	static int nextCheck = -1;
+	static qboolean on = qfalse;
+	if ( cg.time < nextCheck - 1000 || cg.time >= nextCheck ) {
+		// (only with the DevoJK renderer: the other one leaves the old effects to the game)
+		char buf[64];
+		trap->Cvar_VariableStringBuffer( "cl_renderer", buf, sizeof( buf ) );
+		const qboolean devoRenderer = Q_stricmpn( buf, "rd-vulkan", 9 ) == 0 ? qtrue : qfalse;
+		trap->Cvar_VariableStringBuffer( "r_devoWater", buf, sizeof( buf ) );
+		on = devoRenderer && atoi( buf ) != 0 ? qtrue : qfalse;
+		nextCheck = cg.time + 1000;
+	}
+	return on;
+}
+
+/*
 ====================
 CG_CalcFov
 
@@ -1430,10 +1453,14 @@ static qboolean CG_CalcFov( void ) {
 	// warp if underwater
 	cg.refdef.viewContents = CG_PointContents( cg.refdef.vieworg, -1 );
 	if ( cg.refdef.viewContents & ( CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA ) ){
-		phase = cg.time / 1000.0 * WAVE_FREQUENCY * M_PI * 2;
-		v = WAVE_AMPLITUDE * sin( phase );
-		fov_x += v;
-		fov_y -= v;
+		// (DevoJK: under clear water the renderer tints and softens the view itself - see
+		// CG_DevoRendererWater - so the old breathing of the field of view stays out there)
+		if ( !( ( cg.refdef.viewContents & CONTENTS_WATER ) && CG_DevoRendererWater() ) ) {
+			phase = cg.time / 1000.0 * WAVE_FREQUENCY * M_PI * 2;
+			v = WAVE_AMPLITUDE * sin( phase );
+			fov_x += v;
+			fov_y -= v;
+		}
 		inwater = qtrue;
 	}
 	else {

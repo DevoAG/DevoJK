@@ -1011,7 +1011,7 @@ void R_Register( void )
 	r_specularMapping					= ri.Cvar_Get("r_specularMapping",					"1",						CVAR_ARCHIVE | CVAR_LATCH, "Disable/enable specular mapping" );	
 	r_baseNormalX						= ri.Cvar_Get("r_baseNormalX",						"1.0",						CVAR_ARCHIVE | CVAR_LATCH, "" );
 	r_baseNormalY						= ri.Cvar_Get("r_baseNormalY",						"1.0",						CVAR_ARCHIVE | CVAR_LATCH, "" );
-	r_baseParallax						= ri.Cvar_Get("r_baseParallax",						"0.05",						CVAR_ARCHIVE | CVAR_LATCH, "" );	
+	r_baseParallax						= ri.Cvar_Get("r_baseParallax",						"0.1",						CVAR_ARCHIVE | CVAR_LATCH, "" );	
 	r_baseSpecular						= ri.Cvar_Get("r_baseSpecular",						"0.04",						CVAR_ARCHIVE | CVAR_LATCH, "" );
 	// DevoJK: the settings of the baked lighting and the map light preview (tr_devogi.cpp).
 	// Registered unconditionally, the bake runs on every Vulkan build.
@@ -1046,6 +1046,8 @@ void R_Register( void )
 	r_motionBlur						= ri.Cvar_Get("r_motionBlur",						"1",						CVAR_ARCHIVE | CVAR_LATCH, "Motion blur of the 3D view: each pixel is blurred along its own motion on screen (camera, players and NPCs), the HUD stays sharp (0 = off, 1 = on)" );
 	r_devoRT							= ri.Cvar_Get("r_devoRT",							"1",							CVAR_ARCHIVE | CVAR_LATCH, "Ray-traced reflections: rays are shot into the map itself, so reflections never stop at the screen's edges; where a ray finds nothing, the map's cubemap shows (0 = cubemaps only, 1 = on; needs a vid_restart)" );
 	r_devoSoftSprites					= ri.Cvar_Get("r_devoSoftSprites",				"1",							CVAR_ARCHIVE | CVAR_LATCH, "Soft sprites: smoke, fire and glows fade out where they meet a floor or a wall, instead of cutting into it with a hard line (0 = off, 1 = on; needs a vid_restart)" );
+	r_devoRimLight						= ri.Cvar_Get("r_devoRimLight",					"0.5",							CVAR_ARCHIVE, "Rim light: a soft bright edge on everything seen at a grazing angle (players, walls, floors), coloured by the light there and strongest with light behind them (0 = off, 0.5 = default, up to 2)" );
+	r_devoWater							= ri.Cvar_Get("r_devoWater",					"1",							CVAR_ARCHIVE | CVAR_LATCH, "Water: the map's water drawn as real water - moving waves, the room mirrored in it, the floor seen through it and a colour that deepens with depth (0 = the map's own water, 1 = on; needs a vid_restart)" );
 	r_devoRTView						= ri.Cvar_Get("r_devoRTView",						"0",							CVAR_TEMP, "Ray-traced reflections, test views: 1 = how far each pixel's reflected ray went (blue near, red far, black nothing hit), 2 = how much work each ray was (blue little, red a lot), 3 = what each ray sees" );
 	r_devoRTQuality						= ri.Cvar_Get("r_devoRTQuality",					"0.5",							CVAR_ARCHIVE | CVAR_LATCH, "Ray-traced reflections, quality: how many rays, as a share of the screen's size each way (0.25 = a ray for every 4x4 pixels, the fastest; 0.5 = every 2x2; 1 = one for every pixel, the sharpest and slowest)" );
 	ri.Cvar_CheckRange( r_devoRTQuality, 0.25f, 1.0f, qfalse );

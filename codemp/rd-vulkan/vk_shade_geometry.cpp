@@ -1681,6 +1681,19 @@ static void vk_set_fog_params( vkUniform_t *uniform, int *fogStage )
 			uniform->fog.fogDistanceVector[1] = tess.fogNum ? (tess.fogNum - 1) : -1;
 			uniform->fog.fogDistanceVector[2] = backEnd.isGlowPass ? 0.0f : 1.0f;
 			//Com_Memcpy( uniform->fog.fogEyeT, backEnd.refdef.vieworg, sizeof( vec3_t) );
+			// The shader measures the fog from each vertex's place in the world, but the
+			// moving parts of a map (func_rotating, doors, lifts) send their vertices as
+			// the model has them, around 0 0 0: a rotating sphere in a fogged room was
+			// measured thousands of units away and drew as a flat disc of fog colour.
+			// The three spare vectors carry the entity's placement, one row each
+			// (the world: no turn, no shift).
+			float *rows[3] = { uniform->fog.fogDepthVector, uniform->fog.fogEyeT, uniform->fog.fogColor };
+			for ( int k = 0; k < 3; k++ ) {
+				rows[k][0] = backEnd.ori.axis[0][k];
+				rows[k][1] = backEnd.ori.axis[1][k];
+				rows[k][2] = backEnd.ori.axis[2][k];
+				rows[k][3] = backEnd.ori.origin[k];
+			}
 			*fogStage = 1;
 			return;
 		}
@@ -3113,7 +3126,12 @@ void RB_StageIteratorGeneric( void )
 				|| pStage->physicalMap == tr.whiteImage ) ) {
 				uniform_global.specularScale[0] = 0.0f;		// not a metal
 				uniform_global.specularScale[2] = 1.0f;		// no occlusion of its own
-				if ( pStage->devoGloss >= 2 ) {
+				if ( pStage->devoGloss == 5 ) {
+					// water (R_DevoWater): reflectance 1.33, water's own, tells the shader;
+					// the waves bring the roughness
+					uniform_global.specularScale[3] = 0.02f;
+					uniform_global.specularScale[1] = 1.33f;
+				} else if ( pStage->devoGloss >= 2 ) {
 					// glass: smooth, a clear mirror image at grazing angles (reflectance 1.5 tells
 					// the shader it is glass, 1.75 a crystal, 1.6 a pane with a colour of its own,
 					// which only gets the mirror image - see the glass rule in gen_frag)
@@ -3191,7 +3209,15 @@ void RB_StageIteratorGeneric( void )
 			uniform_global.devoRTRefl[1] = ( def.state_bits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_SRC_ALPHA ? 1.0f : 0.0f;
 			// (z: a Ghoul2 model - players, NPCs. Their cubemap reflection is not dimmed by the
 			// light at their spot, see gen_frag; MD3 models are)
-			uniform_global.devoRTRefl[2] = tess.surfType == SF_MDX ? 1.0f : 0.0f;
+			// the rim light's strength: 1 + it for a Ghoul2 model (so above 0.5 still means
+			// "Ghoul2"), minus it for everything else (the map, its models, items)
+			{
+				const float rimK = Com_Clamp( 0.0f, 2.0f, r_devoRimLight ? r_devoRimLight->value : 0.0f );
+				uniform_global.devoRTRefl[2] = tess.surfType == SF_MDX ? 1.0f + rimK : -rimK;
+			}
+			// (w: the clock for water's waves, in seconds - wrapped every hour, so it keeps
+			// its precision on a server that runs for days)
+			uniform_global.devoRTRefl[3] = pStage->devoGloss == 5 ? (float)fmod( tess.shaderTime, 3600.0 ) : 0.0f;
 			if ( backEnd.currentEntity == &tr.worldEntity && pStage->devoGloss < 2 )
 				uniform_global.devoRTRefl[0] = 1.0f;
 			// DevoJK: weapons and items lying around too (not the players and other animated
@@ -3228,8 +3254,13 @@ void RB_StageIteratorGeneric( void )
 			// in a view that has it (see RB_DevoSoftSprites), and a small white image
 			// otherwise - the shader looks at the image's size (gen_frag)
 			if ( pStage->numTexBundles < 3 && !is_refraction ) {
-				const qboolean soft = ( !backEnd.isGlowPass && backEnd.currentEntity && backEnd.currentEntity->e.reType == RT_SPRITE
-					&& ( pStage->stateBits & GLS_SRCBLEND_BITS ) && RB_DevoSoftSprites() ) ? qtrue : qfalse;
+				// (water too: it measures how deep it is to the floor below with it; and falling
+				// water, a sheet that cuts through the rock it runs down)
+				const int reType = backEnd.currentEntity ? backEnd.currentEntity->e.reType : -1;
+				const qboolean effect = ( reType == RT_SPRITE || reType == RT_ORIENTED_QUAD || reType == RT_LINE || reType == RT_ORIENTEDLINE
+					|| reType == RT_CYLINDER || reType == RT_ELECTRICITY || reType == RT_BEAM ) ? qtrue : qfalse;
+				const qboolean soft = ( !backEnd.isGlowPass && ( ( effect && ( pStage->stateBits & GLS_SRCBLEND_BITS ) )
+					|| pStage->devoGloss == 5 || tess.shader->devoFallFade ) && RB_DevoSoftSprites() ) ? qtrue : qfalse;
 				vk_update_descriptor( VK_DESC_TEXTURE2, soft ? vk.depth.soft.descriptor : tr.whiteImage->descriptor_set );
 			}
 
@@ -3240,6 +3271,7 @@ void RB_StageIteratorGeneric( void )
 			item.polygonOffset = tess.shader->polygonOffset;
 			item.identifier = 23;
 			item.reset_uniform = qtrue;
+			item.devoStaticModel = RB_DevoStaticModel( backEnd.currentEntity );
 			// DevoJK: flowing water blurs along its flow
 			if ( !is_refraction ) {
 				const float seconds = vk_devo_motion_time();

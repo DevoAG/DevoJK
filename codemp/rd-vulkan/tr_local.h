@@ -657,7 +657,7 @@ typedef struct shaderStage_s {
 #ifdef USE_VK_PBR
 	uint32_t		vk_pbr_flags;
 	uint32_t		vk_pbr_pipeline[2];
-	int				devoGloss;			// DevoJK: reflects the room (the cubemap): 1 = polished, in place of an old environment-map shine stage; 2 = glass; 3 = crystal; 4 = the shine of a tinted pane
+	int				devoGloss;			// DevoJK: reflects the room (the cubemap): 1 = polished, in place of an old environment-map shine stage; 2 = glass; 3 = crystal; 4 = the shine of a tinted pane; 5 = water (R_DevoWater)
 	image_t			*normalMap;
 	image_t			*physicalMap;
 
@@ -741,6 +741,7 @@ typedef struct shader_s {
 
 	qboolean	fogCollapse;
 	int			devoGloss;			// DevoJK: 1 = had an environment-map shine stage, now reflects the room
+	qboolean	devoFallFade;		// DevoJK: falling water, its edges fade out (R_DevoFallShader, R_GridDevoFade)
 	int			tessFlags;
 	
 	shaderStage_t	*stages[MAX_SHADER_STAGES];
@@ -827,6 +828,7 @@ typedef struct trRefdef_s {
 	int					time;						// time in milliseconds for shader effects and other time dependent rendering issues
 	int					frametime;
 	int					rdflags;					// RDF_NOWORLDMODEL, etc
+	int					viewContents;				// DevoJK: what the eye is in (CONTENTS_WATER for the underwater view, see vk_underwater)
 
 	// 1 bits will prevent the associated area from rendering at all
 	byte				areamask[MAX_MAP_AREA_BYTES];
@@ -1504,6 +1506,15 @@ typedef struct model_s {
 void		R_ModelInit ( void );
 
 model_t		*R_GetModelByHandle( qhandle_t hModel );
+qboolean	RB_DevoStaticModel( const trRefEntity_t *ent );	// DevoJK (tr_backend.cpp)
+// DevoJK: the map's still models, read from its entities while it loads (tr_bsp.cpp)
+typedef struct {
+	refEntity_t	e;
+	float		radius;		// around its origin, scaled
+	qboolean	portal;		// stands in the sky portal's box (the distant scenery)
+} devoMapModel_t;
+int			R_DevoMapModels( const devoMapModel_t **list );
+void		R_DevoLightGridAt( world_t *world, const vec3_t point, vec3_t ambient, vec3_t directed );	// (tr_light.cpp)
 int			R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame,
 					 float frac, const char *tagName );
 void		R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs );
@@ -2153,6 +2164,8 @@ extern cvar_t	*r_ssao_falloff;
 extern cvar_t	*r_motionBlur;
 extern cvar_t	*r_devoRT;
 extern cvar_t	*r_devoSoftSprites;
+extern cvar_t	*r_devoRimLight;
+extern cvar_t	*r_devoWater;
 extern cvar_t	*r_devoRTView;
 extern cvar_t	*r_devoRTQuality;
 void		R_DevoRT_BuildWorld( const world_t *w );
@@ -2462,6 +2475,7 @@ CURVE TESSELATION
 srfGridMesh_t	*R_SubdividePatchToGrid( int width, int height, srfVert_t points[MAX_PATCH_SIZE * MAX_PATCH_SIZE] );
 srfGridMesh_t	*R_GridInsertColumn( srfGridMesh_t *grid, int column, int row, vec3_t point, float loderror );
 srfGridMesh_t	*R_GridInsertRow( srfGridMesh_t *grid, int row, int column, vec3_t point, float loderror );
+srfGridMesh_t	*R_GridDevoFade( srfGridMesh_t *grid, const qboolean fade[4], float distance );
 void			R_FreeSurfaceGridMesh( srfGridMesh_t *grid );
 
 /*
@@ -2804,6 +2818,7 @@ struct DrawItem
 	int					bind_count;
 
 	int					identifier;
+	qboolean			devoStaticModel;	// DevoJK: a still model of the map's (a rock, a tree), see RB_DevoStaticModel
 
 	DrawCommand draw;
 };

@@ -35,6 +35,8 @@ This file is part of DevoJK by Devoted, licensed under GPLv2.
 
 cvar_t	*r_devoRT;
 cvar_t	*r_devoSoftSprites;	// (soft sprites, see RB_DevoSoftDepth: they live with the depth work here)
+cvar_t	*r_devoRimLight;	// (rim light, see gen_frag; carried in devoRTRefl.z)
+cvar_t	*r_devoWater;		// (water, see R_DevoWater: it uses the rays' data and the last frame's depth)
 cvar_t	*r_devoRTView;
 cvar_t	*r_devoRTQuality;
 
@@ -208,9 +210,8 @@ static bool R_DevoRT_Emits( const shaderStage_t *st )
 }
 
 // how a surface looks: its texture's average colour, its glow, its lightmap page
-static void R_DevoRT_Look( const msurface_t *surf, rtLook &look )
+static void R_DevoRT_LookOf( const shader_t *sh, rtLook &look )
 {
-	const shader_t *sh = surf->shader;
 	VectorSet( look.albedo, 0.5f, 0.5f, 0.5f );
 	VectorClear( look.glow );
 	look.page = ( sh->lightmapIndex[0] >= 0 ) ? sh->lightmapIndex[0] : -1;
@@ -238,10 +239,14 @@ static void R_DevoRT_Look( const msurface_t *surf, rtLook &look )
 		look.page = 0;
 }
 
-// whether a surface stops reflected rays: solid and drawn, or see-through but glowing
-static qboolean R_DevoRT_Solid( const msurface_t *surf )
+static void R_DevoRT_Look( const msurface_t *surf, rtLook &look )
 {
-	const shader_t *sh = surf->shader;
+	R_DevoRT_LookOf( surf->shader, look );
+}
+
+// whether a surface stops reflected rays: solid and drawn, or see-through but glowing
+static qboolean R_DevoRT_SolidShader( const shader_t *sh )
+{
 	if ( !sh || sh->isSky || ( sh->surfaceFlags & ( SURF_NODRAW | SURF_SKY ) ) )
 		return qfalse;
 	// see-through: glass, water and effects let the rays pass - unless they glow (a glowing
@@ -253,6 +258,77 @@ static qboolean R_DevoRT_Solid( const msurface_t *surf )
 		return qfalse;
 	}
 	return qtrue;
+}
+
+static qboolean R_DevoRT_Solid( const msurface_t *surf )
+{
+	return R_DevoRT_SolidShader( surf->shader );
+}
+
+/*
+The map's still models (rocks, trees - R_DevoMapModels) join the tree as the map's own
+triangles do: their first frame, placed and scaled as the game places them. They are
+lit by their corners, all of them with the light grid's light at the model (all of the
+light around it and half of the light from its main direction, as the players).
+The sky portal's scenery stays out: the box sits far off, behind the map's walls.
+*/
+static void R_DevoRT_CollectModels( const world_t *w, std::vector<rtBuildTri> &out )
+{
+	const devoMapModel_t *list;
+	const int count = R_DevoMapModels( &list );
+	for ( int i = 0; i < count; i++ ) {
+		const devoMapModel_t &m = list[i];
+		if ( m.portal )
+			continue;
+		const model_t *mod = R_GetModelByHandle( m.e.hModel );
+		const mdvModel_t *mdv = mod ? mod->data.mdv[0] : NULL;
+		if ( !mdv )
+			continue;
+		vec3_t ambient, directed;
+		R_DevoLightGridAt( (world_t *)w, m.e.origin, ambient, directed );
+		byte colour[4];
+		for ( int c = 0; c < 3; c++ )
+			colour[c] = (byte)Com_Clamp( 0.0f, 255.0f, ambient[c] + 0.5f * directed[c] );
+		colour[3] = 255;
+		// (past the map's own surfaces: a number no map surface has)
+		const int surface = w->numsurfaces + i;
+		for ( int s = 0; s < mdv->numSurfaces; s++ ) {
+			const mdvSurface_t *surf = &mdv->surfaces[s];
+			if ( surf->numShaderIndexes < 1 || !surf->verts || !surf->indexes )
+				continue;
+			const shader_t *sh = tr.shaders[surf->shaderIndexes[0]];
+			if ( !sh || !R_DevoRT_SolidShader( sh ) )
+				continue;
+			rtLook look;
+			R_DevoRT_LookOf( sh, look );
+			look.page = -1;
+			std::vector<float> placed( surf->numVerts * 3 );
+			for ( int v = 0; v < surf->numVerts; v++ ) {
+				const float *p = surf->verts[v].xyz;
+				float *q = &placed[v * 3];
+				VectorCopy( m.e.origin, q );
+				VectorMA( q, p[0], m.e.axis[0], q );
+				VectorMA( q, p[1], m.e.axis[1], q );
+				VectorMA( q, p[2], m.e.axis[2], q );
+			}
+			for ( int t = 0; t + 2 < surf->numIndexes; t += 3 ) {
+				rtCorner k[3];
+				bool ok = true;
+				for ( int j = 0; j < 3; j++ ) {
+					const int v = surf->indexes[t + j];
+					if ( v < 0 || v >= surf->numVerts ) {
+						ok = false;
+						break;
+					}
+					k[j].xyz = &placed[v * 3];
+					k[j].lm = NULL;
+					k[j].colour = colour;
+				}
+				if ( ok )
+					R_DevoRT_AddTri( out, k[0], k[1], k[2], surface, look );
+			}
+		}
+	}
 }
 
 static void R_DevoRT_Collect( const world_t *w, std::vector<rtBuildTri> &out )
@@ -557,6 +633,7 @@ void R_DevoRT_BuildWorld( const world_t *w )
 	const int start = ri.Milliseconds();
 	std::vector<rtBuildTri> build;
 	R_DevoRT_Collect( w, build );
+	R_DevoRT_CollectModels( w, build );
 	if ( build.empty() )
 		return;
 
